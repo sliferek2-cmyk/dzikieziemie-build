@@ -81,6 +81,29 @@ jobs:
           if ($art.materials -lt 17 -or $art.icons -lt 34) { throw 'Art import incomplete' }
           Copy-Item -LiteralPath $stamp -Destination $report
           Write-Host "Imported $($art.materials) materials and $($art.icons) icons."
+      # A fresh checkout contains static mesh sources too; visual quality requires the real models.
+      - name: Import Unreal equipment and world meshes
+        if: inputs.visual && inputs.revision != ''
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $projectDir = Split-Path -Parent $env:DZ_PROJECT
+          $script = Join-Path $projectDir 'Art\EquipmentLibrary.py'
+          $stamp = Join-Path $projectDir 'Saved\SurvivalEquipmentImport.json'
+          $report = $env:DZ_REPORT
+          if (!(Test-Path -LiteralPath $script)) { throw 'Equipment import script missing' }
+          $editor = Join-Path $env:UE_ROOT 'Engine\Binaries\Win64\UnrealEditor-Cmd.exe'
+          & $editor "$env:DZ_PROJECT" -run=pythonscript "-script=$script" -AllowCommandletRendering -unattended -nop4 -nosplash -stdout -FullStdOutLogOutput "-abslog=$report\EquipmentImport.log"
+          if ($LASTEXITCODE -ne 0) { throw "Equipment import process failed: $LASTEXITCODE" }
+          if (!(Test-Path -LiteralPath $stamp)) { throw 'Equipment import success marker missing' }
+          $art = Get-Content -LiteralPath $stamp -Raw | ConvertFrom-Json
+          $names = @($art.names)
+          if ($art.meshes -ne $names.Count -or $names.Count -lt 8) { throw 'Equipment import marker inconsistent' }
+          foreach ($name in @('SM_GladePine','SM_GladeTuft','SM_GladeRock','SM_GladeHut','SM_GladeRidge','SM_GladeLog','SM_GladeFern','SM_GladeOre')) {
+            if ($names -notcontains $name) { throw "Missing world mesh: $name" }
+          }
+          Copy-Item -LiteralPath $stamp -Destination $report
+          Write-Host "Verified $($art.meshes) static meshes, including all eight world mesh categories."
       # Run native game tests without rendering or touching the installed game.
       - name: Unreal automation tests
         if: inputs.revision != ''
