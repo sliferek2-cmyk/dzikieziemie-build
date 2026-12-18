@@ -10,6 +10,10 @@ on:
         description: 'Run rendered standalone world smoke test and collect screenshots'
         type: boolean
         default: false
+      humanoid:
+        description: 'Opt-in Blender rig import, native tests and rendered humanoid capture (experimental)'
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -83,7 +87,7 @@ jobs:
           Write-Host "Imported $($art.materials) materials and $($art.icons) icons."
       # A fresh checkout contains static mesh sources too; visual quality requires the real models.
       - name: Import Unreal equipment and world meshes
-        if: inputs.visual && inputs.revision != ''
+        if: (inputs.visual || inputs.humanoid) && inputs.revision != ''
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
@@ -104,6 +108,45 @@ jobs:
           }
           Copy-Item -LiteralPath $stamp -Destination $report
           Write-Host "Verified $($art.meshes) static meshes, including all eight world mesh categories."
+      # Explicit opt-in; use the installed Blender binary only inside this fresh checkout.
+      - name: Blender humanoid generation and Unreal import
+        if: inputs.humanoid && inputs.revision != ''
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $projectDir = Split-Path -Parent $env:DZ_PROJECT
+          $script = Join-Path $projectDir 'Art\HumanoidRig\PrepareHumanoids.ps1'
+          $blender = 'D:\Program Files\Blender Foundation\Blender 5.3\blender.exe'
+          $report = Join-Path $env:DZ_REPORT 'humanoid-import'
+          New-Item -ItemType Directory -Path $report | Out-Null
+          if (!(Test-Path -LiteralPath $blender -PathType Leaf)) { throw 'Configured Blender executable is missing' }
+          if (!(Test-Path -LiteralPath $script -PathType Leaf)) { throw 'Revision does not contain the experimental rig pipeline' }
+          try {
+            & $script -Project $env:DZ_PROJECT -Blender $blender -UnrealRoot $env:UE_ROOT -ImportToUnreal
+          } finally {
+            # Collect failure diagnostics without uploading generated FBX/Blend assets.
+            $output = Join-Path $projectDir 'Saved\HumanoidRig'
+            if (Test-Path -LiteralPath $output) {
+              $latest = Get-ChildItem -LiteralPath $output -Directory | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+              if ($latest) {
+                foreach ($name in @('Build.log','E2E.log','E2E.json','manifest.json','UnrealImport.log')) {
+                  $file = Join-Path $latest.FullName $name
+                  if (Test-Path -LiteralPath $file) { Copy-Item -LiteralPath $file -Destination $report }
+                }
+              }
+            }
+          }
+          $stamp = Join-Path $projectDir 'Saved\HumanoidImport.json'
+          if (!(Test-Path -LiteralPath $stamp -PathType Leaf)) { throw 'Humanoid success marker missing' }
+          $result = Get-Content -LiteralPath $stamp -Raw | ConvertFrom-Json
+          foreach ($body in @('female','male')) {
+            $asset = $result.assets.$body
+            if (!$asset.mesh -or !$asset.skeleton -or @($asset.morphs).Count -lt 24 -or @($asset.clips.PSObject.Properties).Count -ne 24) {
+              throw "Incomplete humanoid import: $body"
+            }
+          }
+          Copy-Item -LiteralPath $stamp -Destination $report
+          Write-Host "Verified humanoid import marker: $($result.signature)"
       # Run native game tests without rendering or touching the installed game.
       - name: Unreal automation tests
         if: inputs.revision != ''
@@ -169,6 +212,50 @@ jobs:
             $hashes += (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
           }
           if ($hashes[0] -eq $hashes[1]) { throw 'Creator and gameplay captures are identical' }
+      # The humanoid opt-in requires a second, separately reported standalone viewport run.
+      - name: Rendered humanoid smoke test
+        if: inputs.humanoid && inputs.revision != ''
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $report = Join-Path $env:DZ_REPORT 'humanoid-visual'
+          New-Item -ItemType Directory -Path $report | Out-Null
+          $capture = Join-Path (Split-Path -Parent $env:DZ_PROJECT) 'Saved\DZHumanoidVisual'
+          $editor = Join-Path $env:UE_ROOT 'Engine\Binaries\Win64\UnrealEditor-Cmd.exe'
+          try {
+            & $editor "$env:DZ_PROJECT" -game -windowed -ResX=1280 -ResY=720 -unattended -nop4 -nosplash -nosound -stdout -FullStdOutLogOutput '-ExecCmds=Automation RunTests DZVisual.World.HumanoidCapture' '-TestExit=Automation Test Queue Empty' "-ReportExportPath=$report" "-abslog=$report\Visual.log"
+            $exitCode = $LASTEXITCODE
+          } finally {
+            if (Test-Path -LiteralPath $capture) {
+              Get-ChildItem -LiteralPath $capture -Filter '*.png' -File | Copy-Item -Destination $report
+            }
+          }
+          if ($exitCode -ne 0) { throw "Rendered humanoid process failed: $exitCode" }
+          $index = Join-Path $report 'index.json'
+          if (!(Test-Path -LiteralPath $index)) { throw 'Humanoid visual report missing' }
+          $results = Get-Content -LiteralPath $index -Raw | ConvertFrom-Json
+          if (($results.succeeded + $results.succeededWithWarnings) -ne 1 -or $results.failed -ne 0 -or $results.notRun -ne 0 -or $results.inProcess -ne 0) { throw 'Humanoid visual test incomplete or failed' }
+          Add-Type -AssemblyName System.Drawing
+          $hashes = @()
+          foreach ($name in @('humanoid_female.png','humanoid_male.png')) {
+            $file = Join-Path $report $name
+            if (!(Test-Path -LiteralPath $file)) { throw "Missing capture: $name" }
+            $image = New-Object System.Drawing.Bitmap($file)
+            try {
+              if ($image.Width -lt 640 -or $image.Height -lt 360) { throw "Capture too small: $name" }
+              $colors = @{}
+              for ($y=0; $y -lt 16; $y++) {
+                for ($x=0; $x -lt 16; $x++) {
+                  $px = [int][Math]::Floor($x * ($image.Width-1)/15)
+                  $py = [int][Math]::Floor($y * ($image.Height-1)/15)
+                  $colors[$image.GetPixel($px,$py).ToArgb()] = $true
+                }
+              }
+              if ($colors.Count -lt 8) { throw "Capture appears uniform: $name" }
+            } finally { $image.Dispose() }
+            $hashes += (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+          }
+          if ($hashes[0] -eq $hashes[1]) { throw 'Female and male captures are identical' }
       # Preserve diagnostic reports even when tests fail.
       - name: Upload automation report
         if: always() && env.DZ_REPORT != ''
@@ -177,3 +264,4 @@ jobs:
           name: unreal-automation-report
           path: ${{ env.DZ_REPORT }}
           if-no-files-found: error
+
