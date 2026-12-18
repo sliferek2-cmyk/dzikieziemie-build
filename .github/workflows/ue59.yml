@@ -6,6 +6,10 @@ on:
         description: 'Reviewed game commit SHA (40 hex characters); empty = preflight only'
         required: false
         type: string
+      visual:
+        description: 'Run rendered standalone world smoke test and collect screenshots'
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -93,6 +97,55 @@ jobs:
           $results = Get-Content $index -Raw | ConvertFrom-Json
           Write-Host "Succeeded: $($results.succeeded); warnings: $($results.succeededWithWarnings); failed: $($results.failed); not run: $($results.notRun)"
           if (($results.succeeded + $results.succeededWithWarnings) -lt 1 -or $results.failed -ne 0 -or $results.notRun -ne 0 -or $results.inProcess -ne 0) { throw 'Automation suite incomplete or failed' }
+      # Opt-in: use the real renderer and game viewport, not a desktop screenshot.
+      - name: Rendered world smoke test
+        if: inputs.visual && inputs.revision != ''
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $report = Join-Path $env:DZ_REPORT 'visual'
+          New-Item -ItemType Directory -Path $report | Out-Null
+          $capture = Join-Path (Split-Path -Parent $env:DZ_PROJECT) 'Saved\DZVisual'
+          $editor = Join-Path $env:UE_ROOT 'Engine\Binaries\Win64\UnrealEditor-Cmd.exe'
+          # Run the real configured map as a standalone client, with rendering enabled.
+          try {
+            & $editor "$env:DZ_PROJECT" -game -windowed -ResX=1280 -ResY=720 -unattended -nop4 -nosplash -nosound -stdout -FullStdOutLogOutput '-ExecCmds=Automation RunTests DZVisual.World.StartupCapture' '-TestExit=Automation Test Queue Empty' "-ReportExportPath=$report" "-abslog=$report\Visual.log"
+            $exitCode = $LASTEXITCODE
+          } finally {
+            # Save partial captures and diagnostics even if Unreal or a later assertion fails.
+            if (Test-Path -LiteralPath $capture) {
+              Get-ChildItem -LiteralPath $capture -Filter '*.png' -File | Copy-Item -Destination $report
+            }
+          }
+          if ($exitCode -ne 0) { throw "Rendered test process failed: $exitCode" }
+          $index = Join-Path $report 'index.json'
+          if (!(Test-Path -LiteralPath $index)) { throw 'Visual automation report missing' }
+          $results = Get-Content -LiteralPath $index -Raw | ConvertFrom-Json
+          Write-Host "Visual: succeeded $($results.succeeded); warnings $($results.succeededWithWarnings); failed $($results.failed); not run $($results.notRun)"
+          if (($results.succeeded + $results.succeededWithWarnings) -ne 1 -or $results.failed -ne 0 -or $results.notRun -ne 0 -or $results.inProcess -ne 0) { throw 'Visual automation incomplete or failed' }
+          # Reject missing, tiny, uniform or identical captures; artistic quality needs review.
+          Add-Type -AssemblyName System.Drawing
+          $hashes = @()
+          foreach ($name in @('creator.png','world.png')) {
+            $file = Join-Path $report $name
+            if (!(Test-Path -LiteralPath $file)) { throw "Missing capture: $name" }
+            $image = New-Object System.Drawing.Bitmap($file)
+            try {
+              if ($image.Width -lt 640 -or $image.Height -lt 360) { throw "Capture too small: $name" }
+              $colors = @{}
+              for ($y=0; $y -lt 16; $y++) {
+                for ($x=0; $x -lt 16; $x++) {
+                  $px = [int][Math]::Floor($x * ($image.Width-1)/15)
+                  $py = [int][Math]::Floor($y * ($image.Height-1)/15)
+                  $colors[$image.GetPixel($px,$py).ToArgb()] = $true
+                }
+              }
+              if ($colors.Count -lt 8) { throw "Capture appears uniform: $name" }
+              Write-Host "$name : $($image.Width)x$($image.Height), $($colors.Count) sampled colors"
+            } finally { $image.Dispose() }
+            $hashes += (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+          }
+          if ($hashes[0] -eq $hashes[1]) { throw 'Creator and gameplay captures are identical' }
       # Preserve diagnostic reports even when tests fail.
       - name: Upload automation report
         if: always() && env.DZ_REPORT != ''
