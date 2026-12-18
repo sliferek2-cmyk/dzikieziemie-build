@@ -1,0 +1,47 @@
+name: UE 5.9 local build
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: 'Reviewed game commit SHA (40 hex characters); empty = preflight only'
+        required: false
+        type: string
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: [self-hosted, Windows, X64, ue59]
+    timeout-minutes: 60
+    env:
+      UE_ROOT: 'D:\EPIC\UE_5.9'
+      REVISION: ${{ inputs.revision }}
+    steps:
+      # Check installed engine before downloading any game code.
+      - name: Preflight
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($file in @('Engine\Build\BatchFiles\Build.bat','Engine\Binaries\Win64\UnrealEditor-Cmd.exe')) {
+            if (!(Test-Path (Join-Path $env:UE_ROOT $file))) { throw "Missing engine file: $file" }
+          }
+          git --version
+          if ($LASTEXITCODE -ne 0) { throw 'Git unavailable' }
+      # Only explicitly reviewed immutable revisions are accepted.
+      - name: Fetch and compile
+        if: inputs.revision != ''
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:REVISION -notmatch '^[0-9a-fA-F]{40}$') { throw 'Expected full commit SHA' }
+          $dir = Join-Path $env:RUNNER_TEMP ("dz-build-" + [guid]::NewGuid())
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          git -C $dir init
+          if ($LASTEXITCODE -ne 0) { throw 'Git init failed' }
+          git -C $dir fetch --depth=1 https://github.com/sliferek2-cmyk/vg2_dzikieziemie.git $env:REVISION
+          if ($LASTEXITCODE -ne 0) { throw 'Fetch failed' }
+          git -C $dir checkout --detach FETCH_HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Checkout failed' }
+          $project = Join-Path $dir 'unreal\SurvivalStarter\SurvivalStarter.uproject'
+          if (!(Test-Path $project)) { throw 'Project missing' }
+          & (Join-Path $env:UE_ROOT 'Engine\Build\BatchFiles\Build.bat') SurvivalStarterEditor Win64 Development "-Project=$project" -WaitMutex -NoHotReloadFromIDE
+          if ($LASTEXITCODE -ne 0) { throw "Build failed: $LASTEXITCODE" }
