@@ -46,3 +46,31 @@ jobs:
           if (!(Test-Path $project)) { throw 'Project missing' }
           & (Join-Path $env:UE_ROOT 'Engine\Build\BatchFiles\Build.bat') SurvivalStarterEditor Win64 Development "-Project=$project" -WaitMutex -NoHotReloadFromIDE
           if ($LASTEXITCODE -ne 0) { throw "Build failed: $LASTEXITCODE" }
+          # Share the exact compiled project with the automation step.
+          "DZ_PROJECT=$project" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      # Run native game tests without rendering or touching the installed game.
+      - name: Unreal automation tests
+        if: inputs.revision != ''
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $report = Join-Path $env:RUNNER_TEMP "dz-report-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          New-Item -ItemType Directory -Path $report | Out-Null
+          "DZ_REPORT=$report" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          $editor = Join-Path $env:UE_ROOT 'Engine\Binaries\Win64\UnrealEditor-Cmd.exe'
+          & $editor "$env:DZ_PROJECT" -unattended -nop4 -nosplash -nullrhi -nosound -stdout -FullStdOutLogOutput '-ExecCmds=Automation RunTests Survival' '-TestExit=Automation Test Queue Empty' "-ReportExportPath=$report" "-abslog=$report\Automation.log"
+          $exitCode = $LASTEXITCODE
+          if ($exitCode -ne 0) { throw "Automation process failed: $exitCode" }
+          $index = Join-Path $report 'index.json'
+          if (!(Test-Path $index)) { throw 'Automation report missing' }
+          $results = Get-Content $index -Raw | ConvertFrom-Json
+          Write-Host "Succeeded: $($results.succeeded); warnings: $($results.succeededWithWarnings); failed: $($results.failed); not run: $($results.notRun)"
+          if (($results.succeeded + $results.succeededWithWarnings) -lt 1 -or $results.failed -ne 0 -or $results.notRun -ne 0 -or $results.inProcess -ne 0) { throw 'Automation suite incomplete or failed' }
+      # Preserve diagnostic reports even when tests fail.
+      - name: Upload automation report
+        if: always() && env.DZ_REPORT != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: unreal-automation-report
+          path: ${{ env.DZ_REPORT }}
+          if-no-files-found: error
