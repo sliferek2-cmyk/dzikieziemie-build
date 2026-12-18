@@ -48,8 +48,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Build failed: $LASTEXITCODE" }
           # Share the exact compiled project with the automation step.
           "DZ_PROJECT=$project" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-      # Run native game tests without rendering or touching the installed game.
-      - name: Unreal automation tests
+      # Create a shared diagnostic directory before import so failures are downloadable.
+      - name: Prepare automation report
         if: inputs.revision != ''
         shell: powershell
         run: |
@@ -57,6 +57,33 @@ jobs:
           $report = Join-Path $env:RUNNER_TEMP "dz-report-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
           New-Item -ItemType Directory -Path $report | Out-Null
           "DZ_REPORT=$report" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      # The fresh checkout contains procedural art sources, not imported UE packages.
+      - name: Import Unreal art
+        if: inputs.revision != ''
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $projectDir = Split-Path -Parent $env:DZ_PROJECT
+          $script = Join-Path $projectDir 'Art\ImportSurvivalArt.py'
+          $stamp = Join-Path $projectDir 'Saved\SurvivalArtImport.json'
+          $report = $env:DZ_REPORT
+          if (!(Test-Path -LiteralPath $script)) { throw 'Art import script missing' }
+          # Material compilation needs rendering enabled in the Python commandlet.
+          $editor = Join-Path $env:UE_ROOT 'Engine\Binaries\Win64\UnrealEditor-Cmd.exe'
+          & $editor "$env:DZ_PROJECT" -run=pythonscript "-script=$script" -AllowCommandletRendering -unattended -nop4 -nosplash -stdout -FullStdOutLogOutput "-abslog=$report\ArtImport.log"
+          if ($LASTEXITCODE -ne 0) { throw "Art import process failed: $LASTEXITCODE" }
+          if (!(Test-Path -LiteralPath $stamp)) { throw 'Art import success marker missing' }
+          $art = Get-Content -LiteralPath $stamp -Raw | ConvertFrom-Json
+          if ($art.materials -lt 17 -or $art.icons -lt 34) { throw 'Art import incomplete' }
+          Copy-Item -LiteralPath $stamp -Destination $report
+          Write-Host "Imported $($art.materials) materials and $($art.icons) icons."
+      # Run native game tests without rendering or touching the installed game.
+      - name: Unreal automation tests
+        if: inputs.revision != ''
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $report = $env:DZ_REPORT
           $editor = Join-Path $env:UE_ROOT 'Engine\Binaries\Win64\UnrealEditor-Cmd.exe'
           & $editor "$env:DZ_PROJECT" -unattended -nop4 -nosplash -nullrhi -nosound -stdout -FullStdOutLogOutput '-ExecCmds=Automation RunTests Survival' '-TestExit=Automation Test Queue Empty' "-ReportExportPath=$report" "-abslog=$report\Automation.log"
           $exitCode = $LASTEXITCODE
