@@ -15,7 +15,32 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference='Stop'
-          $project = 'D:\DZBuilds\Demo86-a0c6b1c-2563ab\src\unreal\SurvivalStarter'
-          $wind = Join-Path $project 'Saved\Logs\TreeWind.log'
-          if (!(Test-Path -LiteralPath $wind)) { throw 'TreeWind.log missing' }
-          Get-Content -LiteralPath $wind | Where-Object { $_ -match 'LogPython: Error|DZ_TREE_WIND_COMPLETE|Error:.*(TreeWind|MaterialExpression|WPO)|LogPython: Warning:.*TreeWind' } | Select-Object -Last 25 | ForEach-Object { Write-Host ($_ -replace '[A-Za-z]:\\[^"]*?\\(Art|Engine|Content)\\','.../$1/') }
+          $revision='fd5f88c277c8e28327a4bc885c9dae10b47fee8e'
+          $dir='D:\DZBuilds\Demo86-a0c6b1c-2563ab'
+          $engine='D:\EPIC\UE_5.9'
+          $src=Join-Path $dir 'src'
+          $project=Join-Path $src 'unreal\SurvivalStarter'
+          $wind=Join-Path $project 'Saved\Logs\TreeWind.log'
+          $generated=Join-Path $project 'Content\SurvivalArt\TreeWind'
+          $out=Join-Path $dir "test-$env:GITHUB_RUN_ID"
+          $log=Join-Path $dir "compile-$env:GITHUB_RUN_ID.log"
+          git.exe -C $src fetch --quiet --depth=1 https://github.com/sliferek2-cmyk/vg2_dzikieziemie.git $revision
+          if ($LASTEXITCODE) { throw 'Fetch failed' }
+          git.exe -C $src checkout -q --detach FETCH_HEAD
+          if ($LASTEXITCODE -or (git.exe -C $src rev-parse HEAD) -ne $revision) { throw 'Checkout failed' }
+          if (Test-Path -LiteralPath $generated) { Move-Item -LiteralPath $generated -Destination (Join-Path $dir "previous-$env:GITHUB_RUN_ID") }
+          $script=Join-Path $project 'Build-Demo8.ps1'
+          Write-Host "Building $revision for Win64"
+          $proc=Start-Process powershell.exe -ArgumentList @('-NoProfile','-NonInteractive','-File',$script,'-EngineRoot',$engine,'-Archive',$out) -Wait -PassThru -RedirectStandardOutput $log -RedirectStandardError "$log.err"
+          if ($proc.ExitCode -ne 0) {
+            Get-Content -LiteralPath @($log,"$log.err",$wind) -ErrorAction SilentlyContinue | Where-Object { $_ -match 'LogPython: Error|Error:|error C[0-9]|Error [A-Z]+[0-9]|failed|Exception' } | Select-Object -Last 25 | ForEach-Object { Write-Host ($_ -replace '[A-Za-z]:[\\/][^"]*?[\\/](Art|Engine|Content|Source)[\\/]','.../$1/') }
+            throw "Build failed $($proc.ExitCode)"
+          }
+          $game = Join-Path $out 'Windows'
+          foreach ($file in 'SurvivalStarter.exe','3-Dolina-1km.bat','SurvivalStarter\Content\DZRide.bin','CZYTAJ.txt') {
+              if ((Get-Item -LiteralPath (Join-Path $game $file)).Length -le 0) { throw "Empty package file: $file" }
+          }
+          if (!(Get-ChildItem -LiteralPath (Join-Path $game 'SurvivalStarter\Content\Paks') -Filter '*.pak' -File)) { throw 'Missing game archive' }
+          if (Select-String -LiteralPath $log -Pattern 'Failed to compile Material.*TreeWind|Shader compilation failures' -Quiet) { throw 'Shader error, inspect compile.log' }
+          $revision | Set-Content -LiteralPath (Join-Path $game 'revision.txt') -Encoding Ascii
+          Write-Host "Verified package test-$env:GITHUB_RUN_ID"
