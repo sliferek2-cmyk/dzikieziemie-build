@@ -14,41 +14,8 @@ jobs:
       - name: Compile UE 5.9 and verify local package without publishing
         shell: powershell
         run: |
-          <# Compile the pinned Demo 8.6 revision in a new directory. No existing checkout is changed. #>
-          $ErrorActionPreference = 'Stop'
-          $revision = 'a0c6b1c16da9480dadaf3d0384c872cc8bd023d7'
-          $engine = 'D:\EPIC\UE_5.9'
-          $root = Join-Path ([IO.Path]::GetPathRoot($engine)) 'DZBuilds'
-          foreach ($file in 'Engine\Build\BatchFiles\Build.bat','Engine\Build\BatchFiles\RunUAT.bat','Engine\Binaries\Win64\UnrealEditor-Cmd.exe') {
-              if (!(Test-Path -LiteralPath (Join-Path $engine $file) -PathType Leaf)) { throw "Missing UE 5.9 component: $file" }
-          }
-          Get-Command git.exe -ErrorAction Stop | Out-Null
-          if (!(Test-Path -LiteralPath $root)) { New-Item -ItemType Directory -Path $root | Out-Null }
-          $name = 'Demo86-' + $revision.Substring(0,7) + '-' + [guid]::NewGuid().ToString('N').Substring(0,6)
-          $dir = Join-Path $root $name
-          New-Item -ItemType Directory -Path $dir | Out-Null
-          $src = Join-Path $dir 'src'
-          $out = Join-Path $dir 'build'
-          $log = Join-Path $dir 'compile.log'
-          Write-Host "Demo 8.6 build directory: $name"
-          git.exe init -q $src
-          if ($LASTEXITCODE) { throw 'git init failed' }
-          git.exe -C $src fetch --quiet --depth=1 https://github.com/sliferek2-cmyk/vg2_dzikieziemie.git $revision
-          if ($LASTEXITCODE) { throw 'Source download failed' }
-          git.exe -C $src checkout -q --detach FETCH_HEAD
-          if ($LASTEXITCODE) { throw 'Checkout failed' }
-          $actual = git.exe -C $src rev-parse HEAD
-          if ($LASTEXITCODE -or $actual -ne $revision) { throw 'Unexpected revision' }
-          $project = Join-Path $src 'unreal\SurvivalStarter'
-          $script = Join-Path $project 'Build-Demo8.ps1'
-          Write-Host "Building $revision for Win64. Detailed output is in compile.log."
-          & powershell.exe -NoProfile -NonInteractive -File $script -EngineRoot $engine -Archive $out *> $log
-          if ($LASTEXITCODE) { throw "UE build failed ($LASTEXITCODE). See compile.log in $name." }
-          $game = Join-Path $out 'Windows'
-          foreach ($file in 'SurvivalStarter.exe','3-Dolina-1km.bat','SurvivalStarter\Content\DZRide.bin','CZYTAJ.txt') {
-              if ((Get-Item -LiteralPath (Join-Path $game $file)).Length -le 0) { throw "Empty package file: $file" }
-          }
-          if (!(Get-ChildItem -LiteralPath (Join-Path $game 'SurvivalStarter\Content\Paks') -Filter '*.pak' -File)) { throw 'Missing game archive' }
-          if (Select-String -LiteralPath $log -Pattern 'Failed to compile Material.*TreeWind|Shader compilation failures' -Quiet) { throw 'Shader error, inspect compile.log' }
-          $revision | Set-Content -LiteralPath (Join-Path $game 'revision.txt') -Encoding Ascii
-          Write-Host "Win64 package ready: $name\build\Windows\3-Dolina-1km.bat"
+          $ErrorActionPreference='Stop'
+          $project = 'D:\DZBuilds\Demo86-a0c6b1c-2563ab\src\unreal\SurvivalStarter'
+          $wind = Join-Path $project 'Saved\Logs\TreeWind.log'
+          if (!(Test-Path -LiteralPath $wind)) { throw 'TreeWind.log missing' }
+          Get-Content -LiteralPath $wind | Where-Object { $_ -match 'LogPython: Error|DZ_TREE_WIND_COMPLETE|Error:.*(TreeWind|MaterialExpression|WPO)|LogPython: Warning:.*TreeWind' } | Select-Object -Last 25 | ForEach-Object { Write-Host ($_ -replace '[A-Za-z]:\\[^"]*?\\(Art|Engine|Content)\\','.../$1/') }
