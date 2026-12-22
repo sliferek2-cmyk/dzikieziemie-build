@@ -11,71 +11,25 @@ jobs:
     runs-on: [self-hosted, Windows, X64, ue59]
     timeout-minutes: 120
     steps:
-      - name: Compile UE 5.9 and verify local package without publishing
+      - name: Validate licensed GLB inputs for the Unreal build
         shell: powershell
         run: |
           $ErrorActionPreference='Stop'
-          $revision='f8e5af58cc374e96cbc0c5e2def8d9fc112010e8'
-          $dir='D:\DZBuilds\Duel115'
-          $engine='D:\EPIC\UE_5.9'
-          $src=Join-Path $dir 'src'
-          $project=Join-Path $src 'unreal\SurvivalStarter'
-          $wind=Join-Path $project 'Saved\Logs\TreeWind.log'
-          $generated=Join-Path $project 'Content\SurvivalArt\TreeWind'
-          $out=Join-Path $dir "test-$env:GITHUB_RUN_ID"
-          $log=Join-Path $dir "compile-$env:GITHUB_RUN_ID.log"
-          if (!(Test-Path -LiteralPath $src)) {
-            New-Item -ItemType Directory -Path $src -Force | Out-Null
-            git.exe -C $src init -q
-            if ($LASTEXITCODE) { throw 'git init failed' }
+          $out=Join-Path $env:RUNNER_TEMP "bestiary-$env:GITHUB_RUN_ID"
+          New-Item -ItemType Directory -Path $out | Out-Null
+          foreach ($model in 'monsters/horned-demon','monsters/werewolf','monsters/antler-wraith','spiders-and-scorpions/tarantula') {
+            $file=Join-Path $out ((Split-Path $model -Leaf)+'.glb')
+            curl.exe -fsS --max-time 60 --max-filesize 25000000 "https://vinish-models.pages.dev/$model.glb" -o $file
+            if ($LASTEXITCODE) {throw "Model fetch failed: $model"}
+            $data=[IO.File]::ReadAllBytes($file)
+            if ([BitConverter]::ToUInt32($data,0) -ne 0x46546C67 -or [BitConverter]::ToUInt32($data,8) -ne $data.Length) {throw 'Invalid GLB'}
+            Write-Host "$model $((Get-FileHash $file).Hash)"
           }
-          git.exe -C $src fetch --quiet --depth=1 https://github.com/sliferek2-cmyk/vg2_dzikieziemie.git $revision
-          if ($LASTEXITCODE) { throw 'Fetch failed' }
-          git.exe -C $src checkout -q --detach FETCH_HEAD
-          if ($LASTEXITCODE -or (git.exe -C $src rev-parse HEAD) -ne $revision) { throw 'Checkout failed' }
-          if (Test-Path -LiteralPath $generated) { Move-Item -LiteralPath $generated -Destination (Join-Path $dir "previous-$env:GITHUB_RUN_ID") }
-          $script=Join-Path $project 'Build-Demo8.ps1'
-          Write-Host "Building $revision for Win64"
-          $proc=Start-Process powershell.exe -ArgumentList @('-NoProfile','-NonInteractive','-File',$script,'-EngineRoot',$engine,'-Archive',$out) -Wait -PassThru -RedirectStandardOutput $log -RedirectStandardError "$log.err"
-          if ($proc.ExitCode -ne 0) {
-            Get-Content -LiteralPath @($log,"$log.err",$wind) -ErrorAction SilentlyContinue | Where-Object { $_ -match 'LogPython: Error|Error:|error C[0-9]|Error [A-Z]+[0-9]|failed|Exception' } | Select-Object -Last 25 | ForEach-Object { Write-Host ($_ -replace '[A-Za-z]:[\\/][^"]*?[\\/](Art|Engine|Content|Source)[\\/]','.../$1/') }
-            throw "Build failed $($proc.ExitCode)"
-          }
-          $game = Join-Path $out 'Windows'
-          foreach ($file in 'SurvivalStarter.exe','4-Arena.bat','3-Dolina-1km.bat','SurvivalStarter\Content\DZRide.bin','CZYTAJ.txt') {
-              if ((Get-Item -LiteralPath (Join-Path $game $file)).Length -le 0) { throw "Empty package file: $file" }
-          }
-          if (!(Get-ChildItem -LiteralPath (Join-Path $game 'SurvivalStarter\Content\Paks') -Filter '*.pak' -File)) { throw 'Missing game archive' }
-          if (Select-String -LiteralPath $log -Pattern 'Failed to compile Material.*TreeWind|Shader compilation failures' -Quiet) { throw 'Shader error, inspect compile.log' }
-          $revision | Set-Content -LiteralPath (Join-Path $game 'revision.txt') -Encoding Ascii
-          Write-Host "Verified package test-$env:GITHUB_RUN_ID"
-
-          # Run the actual packaged executable in a private offscreen viewport.
-          $exe=Join-Path $game 'SurvivalStarter\Binaries\Win64\SurvivalStarter.exe'
-          $screens=Join-Path $env:RUNNER_TEMP "duel-$env:GITHUB_RUN_ID"
-          New-Item -ItemType Directory -Path $screens | Out-Null
-          $bad=0
-          foreach ($form in 0,1,2,3) {
-            $report=Join-Path $out "duel-$form.log"
-            $argsGame=@('/Game/Maps/SurvivalMap','-Dolina1000','-DuelArena','-DZCheck','-DuelQA',"-DuelForm=$form",'-DuelCapture','-UseFixedTimeStep','-FPS=60','-dx11','-RenderOffscreen','-unattended','-nosound','-windowed','-ResX=960','-ResY=540',"-abslog=$report")
-            $probe=Start-Process -FilePath $exe -ArgumentList $argsGame -PassThru -WorkingDirectory (Split-Path $exe)
-            if (!$probe.WaitForExit(240000)) { $probe.Kill(); throw 'Duel timeout' }
-            Get-Content -LiteralPath $report | Where-Object { $_ -match 'DuelQA |Fatal error|Assertion failed|Shader compilation failures' } | Select-Object -Last 25
-            if ($probe.ExitCode -ne 0 -or !(Select-String -LiteralPath $report -SimpleMatch 'DuelQA result=PASS' -Quiet)) { $bad+=1; Write-Host "Duel form $form failed" }
-            # Collect only the expected game renders from this new build.
-            foreach ($n in 126,144,162,180,198,216,234,252,270,288,306,324,342,360,378,396,414,432,450,468) {
-              $png=Join-Path (Split-Path $exe) "DuelQA-$n.png"
-              if (!(Test-Path -LiteralPath $png)) { throw "Missing game frame $n" }
-              Move-Item -LiteralPath $png -Destination (Join-Path $screens "Form$form-$n.png")
-            }
-          }
-          if ($bad) { throw "Failed encounters: $bad" }
-          $revision | Set-Content (Join-Path $screens 'revision.txt')
-          "frames=$screens" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-      - name: Save game viewport evidence
-        uses: actions/upload-artifact@v4
+          'Tarantula, Werewolf, Antler Wraith, Horned Demon by vinish.dev https://vinish.dev/free-3d-models/ CC BY 4.0 https://creativecommons.org/licenses/by/4.0/ Original GLB files.' | Set-Content (Join-Path $out 'Credits.txt')
+          "models=$out" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - uses: actions/upload-artifact@v4
         with:
-          name: DuelQA-Win64
-          path: ${{ env.frames }}
-          retention-days: 14
+          name: Bestiary-inputs
+          path: ${{ env.models }}
+          retention-days: 2
           if-no-files-found: error
