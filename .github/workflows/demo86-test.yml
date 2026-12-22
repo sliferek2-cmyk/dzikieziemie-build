@@ -15,7 +15,7 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference='Stop'
-          $revision='2b20dfbc3e2c2a0838fe2a0f417f1c21638b6072'
+          $revision='388fff1290933305a9a55929ea68daf2a79e781c'
           $dir='D:\DZBuilds\Duel115'
           $engine='D:\EPIC\UE_5.9'
           $src=Join-Path $dir 'src'
@@ -56,23 +56,28 @@ jobs:
           New-Item -ItemType Directory -Path $screens | Out-Null
           Add-Type -AssemblyName System.Drawing
           $bad=0
-          foreach ($form in 0,1,2,3) {
-            $report=Join-Path $out "duel-$form.log"
+          foreach ($case in 0,1,2,3,4,5,6) {
+            $form=$case
+            if ($case -gt 3) { $form=$case-3 }
+            $report=Join-Path $out "duel-$case.log"
             $argsGame=@('/Game/Maps/SurvivalMap','-Dolina1000','-DuelArena','-DZCheck','-DuelQA',"-DuelForm=$form",'-DuelCapture','-UseFixedTimeStep','-FPS=60','-dx11','-RenderOffscreen','-unattended','-nosound','-windowed','-ResX=960','-ResY=540',"-abslog=$report")
+            if ($case -gt 3) { $argsGame += '-DuelBowFinish' }
             $probe=Start-Process -FilePath $exe -ArgumentList $argsGame -PassThru -WorkingDirectory (Split-Path $exe)
             if (!$probe.WaitForExit(240000)) { $probe.Kill(); throw 'Duel timeout' }
             Get-Content -LiteralPath $report | Where-Object { $_ -match 'DuelQA |Fatal error|Assertion failed|Shader compilation failures' } | Select-Object -Last 25
             if ($probe.ExitCode -ne 0 -or !(Select-String -LiteralPath $report -SimpleMatch 'DuelQA result=PASS' -Quiet)) { $bad+=1; Write-Host "Duel form $form failed" }
             # Collect only the expected game renders from this new build.
             if ($form -eq 0 -and !(Select-String -LiteralPath $report -SimpleMatch 'DuelQA spider settled bones=35' -Quiet)) { throw 'Tarantula pose did not settle' }
-            $stride=12
-            if ($form -eq 0) { $stride=2 }
-            for ($n=144; $n -le 660; $n+=$stride) {
+            $hit=Select-String -LiteralPath $report -Pattern 'DuelQA lethal frame=(\d+)' | Select-Object -Last 1
+            if (!$hit) { $bad+=1; continue }
+            $kill=[int]$hit.Matches[0].Groups[1].Value
+            if ($form -gt 0 -and !(Select-String -LiteralPath $report -SimpleMatch 'DuelQA settled form=' -Quiet)) { $bad+=1 }
+            for ($n=[int](3*[Math]::Floor($kill/3))-45; $n -le $kill+150; $n+=3) {
               $png=Join-Path (Split-Path $exe) "DuelQA-$n.png"
               if (!(Test-Path -LiteralPath $png)) { throw "Missing game frame $n" }
               $frame=[System.Drawing.Image]::FromFile($png)
               try {
-                $frame.Save((Join-Path $screens ('Form{0}-{1:D3}.jpg' -f $form,$n)),[System.Drawing.Imaging.ImageFormat]::Jpeg)
+                $frame.Save((Join-Path $screens ('Form{0}-{1:D3}.jpg' -f $case,$n)),[System.Drawing.Imaging.ImageFormat]::Jpeg)
               } finally { $frame.Dispose() }
             }
           }
@@ -83,7 +88,7 @@ jobs:
       - name: Save game viewport evidence
         uses: actions/upload-artifact@v4
         with:
-          name: Tarantula-Win64
+          name: Directional-Win64
           path: ${{ env.frames }}
           retention-days: 14
           if-no-files-found: error
