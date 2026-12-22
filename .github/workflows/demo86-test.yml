@@ -15,7 +15,7 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference='Stop'
-          $revision='46c954e3a479cbeb7ec0828ba8ca0899ead61d4e'
+          $revision='7ba65c86a217d758b349d1c681eb5f68dff0e8e2'
           $dir='D:\DZBuilds\Duel115'
           $engine='D:\EPIC\UE_5.9'
           $src=Join-Path $dir 'src'
@@ -53,8 +53,25 @@ jobs:
           # Run the actual packaged executable in a private offscreen viewport.
           $exe=Join-Path $game 'SurvivalStarter\Binaries\Win64\SurvivalStarter.exe'
           $report=Join-Path $out 'duel.log'
-          $argsGame=@('/Game/Maps/SurvivalMap','-Dolina1000','-DuelArena','-DZCheck','-DuelQA','-UseFixedTimeStep','-FPS=60','-dx11','-RenderOffscreen','-unattended','-nosound','-windowed','-ResX=960','-ResY=540',"-abslog=$report")
+          $argsGame=@('/Game/Maps/SurvivalMap','-Dolina1000','-DuelArena','-DZCheck','-DuelQA','-DuelCapture','-UseFixedTimeStep','-FPS=60','-dx11','-RenderOffscreen','-unattended','-nosound','-windowed','-ResX=960','-ResY=540',"-abslog=$report")
           $probe=Start-Process -FilePath $exe -ArgumentList $argsGame -PassThru -WorkingDirectory (Split-Path $exe)
           if (!$probe.WaitForExit(240000)) { $probe.Kill(); throw 'Duel timeout' }
           Get-Content -LiteralPath $report | Where-Object { $_ -match 'DuelQA |Fatal error|Assertion failed|Shader compilation failures' } | Select-Object -Last 25
           if ($probe.ExitCode -ne 0 -or !(Select-String -LiteralPath $report -SimpleMatch 'DuelQA result=PASS' -Quiet)) { throw 'Duel QA failed' }
+          # Collect only the five expected game renders from this new build.
+          $screens=Join-Path $env:RUNNER_TEMP "duel-$env:GITHUB_RUN_ID"
+          New-Item -ItemType Directory -Path $screens | Out-Null
+          foreach ($n in 120,240,328,360,388) {
+            $png=Join-Path (Split-Path $exe) "DuelQA-$n.png"
+            if (!(Test-Path -LiteralPath $png)) { throw "Missing game frame $n" }
+            Move-Item -LiteralPath $png -Destination $screens
+          }
+          $revision | Set-Content (Join-Path $screens 'revision.txt')
+          "frames=$screens" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Save game viewport evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: DuelQA-Win64
+          path: ${{ env.frames }}
+          retention-days: 14
+          if-no-files-found: error
