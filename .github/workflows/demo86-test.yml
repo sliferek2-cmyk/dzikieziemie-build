@@ -15,7 +15,7 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference='Stop'
-          $revision='388fff1290933305a9a55929ea68daf2a79e781c'
+          $revision='2fbd5a8f08e0877f3866eaa35fae7e51e15c8dde'
           $dir='D:\DZBuilds\Duel115'
           $engine='D:\EPIC\UE_5.9'
           $src=Join-Path $dir 'src'
