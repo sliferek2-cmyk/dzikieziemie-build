@@ -15,7 +15,7 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference='Stop'
-          $revision='192def230201f453364d84b69bcc4e534532b217'
+          $revision='48a6fccec958051dcd123514051c96aa8d0f507e'
           $dir='D:\DZBuilds\Duel115'
           $engine='D:\EPIC\UE_5.9'
           $src=Join-Path $dir 'src'
@@ -58,10 +58,10 @@ jobs:
           if (!$probe.WaitForExit(240000)) { $probe.Kill(); throw 'Duel timeout' }
           Get-Content -LiteralPath $report | Where-Object { $_ -match 'DuelQA |Fatal error|Assertion failed|Shader compilation failures' } | Select-Object -Last 25
           if ($probe.ExitCode -ne 0 -or !(Select-String -LiteralPath $report -SimpleMatch 'DuelQA result=PASS' -Quiet)) { throw 'Duel QA failed' }
-          # Collect only the five expected game renders from this new build.
+          # Collect only the expected game renders from this new build.
           $screens=Join-Path $env:RUNNER_TEMP "duel-$env:GITHUB_RUN_ID"
           New-Item -ItemType Directory -Path $screens | Out-Null
-          foreach ($n in 120,328,360,362,364,366,368,370,372,374,376,378,380,382,384,386,388,390,392,394,396) {
+          foreach ($n in 120,126,132,138,144,150,156,162,168,174,180,186,192,198,204,210,216,222,228,234,240,246,252,258,264,270,276,282,288,294,300,306,312,318,324,330,336,342,348,354,360,366,372,378,384,390,396,402,408,414,420,426,432,438,444,450,456,462,468,474,480) {
             $png=Join-Path (Split-Path $exe) "DuelQA-$n.png"
             if (!(Test-Path -LiteralPath $png)) { throw "Missing game frame $n" }
             Move-Item -LiteralPath $png -Destination $screens
