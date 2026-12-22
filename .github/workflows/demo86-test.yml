@@ -1,0 +1,60 @@
+name: Dolina duel Win64
+on:
+  push:
+    branches: ['codex/duel-115-win64']
+    paths: ['.github/workflows/demo86-test.yml']
+permissions:
+  contents: read
+jobs:
+  package:
+    if: github.repository == 'sliferek2-cmyk/dzikieziemie-build' && github.run_attempt == 1
+    runs-on: [self-hosted, Windows, X64, ue59]
+    timeout-minutes: 120
+    steps:
+      - name: Compile UE 5.9 and verify local package without publishing
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $revision='da4fdc60de027507d316bac2a72244db35df9e7a'
+          $dir='D:\DZBuilds\Duel115'
+          $engine='D:\EPIC\UE_5.9'
+          $src=Join-Path $dir 'src'
+          $project=Join-Path $src 'unreal\SurvivalStarter'
+          $wind=Join-Path $project 'Saved\Logs\TreeWind.log'
+          $generated=Join-Path $project 'Content\SurvivalArt\TreeWind'
+          $out=Join-Path $dir "test-$env:GITHUB_RUN_ID"
+          $log=Join-Path $dir "compile-$env:GITHUB_RUN_ID.log"
+          if (!(Test-Path -LiteralPath $src)) {
+            New-Item -ItemType Directory -Path $src -Force | Out-Null
+            git.exe -C $src init -q
+            if ($LASTEXITCODE) { throw 'git init failed' }
+          }
+          git.exe -C $src fetch --quiet --depth=1 https://github.com/sliferek2-cmyk/vg2_dzikieziemie.git $revision
+          if ($LASTEXITCODE) { throw 'Fetch failed' }
+          git.exe -C $src checkout -q --detach FETCH_HEAD
+          if ($LASTEXITCODE -or (git.exe -C $src rev-parse HEAD) -ne $revision) { throw 'Checkout failed' }
+          if (Test-Path -LiteralPath $generated) { Move-Item -LiteralPath $generated -Destination (Join-Path $dir "previous-$env:GITHUB_RUN_ID") }
+          $script=Join-Path $project 'Build-Demo8.ps1'
+          Write-Host "Building $revision for Win64"
+          $proc=Start-Process powershell.exe -ArgumentList @('-NoProfile','-NonInteractive','-File',$script,'-EngineRoot',$engine,'-Archive',$out) -Wait -PassThru -RedirectStandardOutput $log -RedirectStandardError "$log.err"
+          if ($proc.ExitCode -ne 0) {
+            Get-Content -LiteralPath @($log,"$log.err",$wind) -ErrorAction SilentlyContinue | Where-Object { $_ -match 'LogPython: Error|Error:|error C[0-9]|Error [A-Z]+[0-9]|failed|Exception' } | Select-Object -Last 25 | ForEach-Object { Write-Host ($_ -replace '[A-Za-z]:[\\/][^"]*?[\\/](Art|Engine|Content|Source)[\\/]','.../$1/') }
+            throw "Build failed $($proc.ExitCode)"
+          }
+          $game = Join-Path $out 'Windows'
+          foreach ($file in 'SurvivalStarter.exe','4-Arena.bat','3-Dolina-1km.bat','SurvivalStarter\Content\DZRide.bin','CZYTAJ.txt') {
+              if ((Get-Item -LiteralPath (Join-Path $game $file)).Length -le 0) { throw "Empty package file: $file" }
+          }
+          if (!(Get-ChildItem -LiteralPath (Join-Path $game 'SurvivalStarter\Content\Paks') -Filter '*.pak' -File)) { throw 'Missing game archive' }
+          if (Select-String -LiteralPath $log -Pattern 'Failed to compile Material.*TreeWind|Shader compilation failures' -Quiet) { throw 'Shader error, inspect compile.log' }
+          $revision | Set-Content -LiteralPath (Join-Path $game 'revision.txt') -Encoding Ascii
+          Write-Host "Verified package test-$env:GITHUB_RUN_ID"
+
+          # Run the actual packaged executable in a private offscreen viewport.
+          $exe=Join-Path $game 'SurvivalStarter\Binaries\Win64\SurvivalStarter.exe'
+          $report=Join-Path $out 'duel.log'
+          $argsGame=@('/Game/Maps/SurvivalMap','-Dolina1000','-DuelArena','-DZCheck','-DuelQA','-UseFixedTimeStep','-FPS=60','-dx11','-RenderOffscreen','-unattended','-nosound','-windowed','-ResX=960','-ResY=540',"-abslog=$report")
+          $probe=Start-Process -FilePath $exe -ArgumentList $argsGame -PassThru -WorkingDirectory (Split-Path $exe)
+          if (!$probe.WaitForExit(240000)) { $probe.Kill(); throw 'Duel timeout' }
+          Get-Content -LiteralPath $report | Where-Object { $_ -match 'DuelQA |Fatal error|Assertion failed|Shader compilation failures' } | Select-Object -Last 25
+          if ($probe.ExitCode -ne 0 -or !(Select-String -LiteralPath $report -SimpleMatch 'DuelQA result=PASS' -Quiet)) { throw 'Duel QA failed' }
