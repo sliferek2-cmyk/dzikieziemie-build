@@ -15,7 +15,7 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference='Stop'
-          $revision='7ba65c86a217d758b349d1c681eb5f68dff0e8e2'
+          $revision='192def230201f453364d84b69bcc4e534532b217'
           $dir='D:\DZBuilds\Duel115'
           $engine='D:\EPIC\UE_5.9'
           $src=Join-Path $dir 'src'
@@ -61,7 +61,7 @@ jobs:
           # Collect only the five expected game renders from this new build.
           $screens=Join-Path $env:RUNNER_TEMP "duel-$env:GITHUB_RUN_ID"
           New-Item -ItemType Directory -Path $screens | Out-Null
-          foreach ($n in 120,240,328,360,388) {
+          foreach ($n in 120,328,360,362,364,366,368,370,372,374,376,378,380,382,384,386,388,390,392,394,396) {
             $png=Join-Path (Split-Path $exe) "DuelQA-$n.png"
             if (!(Test-Path -LiteralPath $png)) { throw "Missing game frame $n" }
             Move-Item -LiteralPath $png -Destination $screens
