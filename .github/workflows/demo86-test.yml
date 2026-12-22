@@ -15,7 +15,7 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference='Stop'
-          $revision='d48b3ad1c76787e8ec071a341a91006f4cf231fe'
+          $revision='2b20dfbc3e2c2a0838fe2a0f417f1c21638b6072'
           $dir='D:\DZBuilds\Duel115'
           $engine='D:\EPIC\UE_5.9'
           $src=Join-Path $dir 'src'
@@ -64,7 +64,10 @@ jobs:
             Get-Content -LiteralPath $report | Where-Object { $_ -match 'DuelQA |Fatal error|Assertion failed|Shader compilation failures' } | Select-Object -Last 25
             if ($probe.ExitCode -ne 0 -or !(Select-String -LiteralPath $report -SimpleMatch 'DuelQA result=PASS' -Quiet)) { $bad+=1; Write-Host "Duel form $form failed" }
             # Collect only the expected game renders from this new build.
-            for ($n=92; $n -le 660; $n+=4) {
+            if ($form -eq 0 -and !(Select-String -LiteralPath $report -SimpleMatch 'DuelQA spider settled bones=35' -Quiet)) { throw 'Tarantula pose did not settle' }
+            $stride=12
+            if ($form -eq 0) { $stride=2 }
+            for ($n=144; $n -le 660; $n+=$stride) {
               $png=Join-Path (Split-Path $exe) "DuelQA-$n.png"
               if (!(Test-Path -LiteralPath $png)) { throw "Missing game frame $n" }
               $frame=[System.Drawing.Image]::FromFile($png)
@@ -80,7 +83,7 @@ jobs:
       - name: Save game viewport evidence
         uses: actions/upload-artifact@v4
         with:
-          name: Bestiary-Win64
+          name: Tarantula-Win64
           path: ${{ env.frames }}
           retention-days: 14
           if-no-files-found: error
