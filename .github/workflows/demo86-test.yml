@@ -15,7 +15,7 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference='Stop'
-          $revision='48a6fccec958051dcd123514051c96aa8d0f507e'
+          $revision='de31bcde017deddf6d895ddf3e021e61a4b3ef8c'
           $dir='D:\DZBuilds\Duel115'
           $engine='D:\EPIC\UE_5.9'
           $src=Join-Path $dir 'src'
@@ -52,20 +52,24 @@ jobs:
 
           # Run the actual packaged executable in a private offscreen viewport.
           $exe=Join-Path $game 'SurvivalStarter\Binaries\Win64\SurvivalStarter.exe'
-          $report=Join-Path $out 'duel.log'
-          $argsGame=@('/Game/Maps/SurvivalMap','-Dolina1000','-DuelArena','-DZCheck','-DuelQA','-DuelCapture','-UseFixedTimeStep','-FPS=60','-dx11','-RenderOffscreen','-unattended','-nosound','-windowed','-ResX=960','-ResY=540',"-abslog=$report")
-          $probe=Start-Process -FilePath $exe -ArgumentList $argsGame -PassThru -WorkingDirectory (Split-Path $exe)
-          if (!$probe.WaitForExit(240000)) { $probe.Kill(); throw 'Duel timeout' }
-          Get-Content -LiteralPath $report | Where-Object { $_ -match 'DuelQA |Fatal error|Assertion failed|Shader compilation failures' } | Select-Object -Last 25
-          if ($probe.ExitCode -ne 0 -or !(Select-String -LiteralPath $report -SimpleMatch 'DuelQA result=PASS' -Quiet)) { throw 'Duel QA failed' }
-          # Collect only the expected game renders from this new build.
           $screens=Join-Path $env:RUNNER_TEMP "duel-$env:GITHUB_RUN_ID"
           New-Item -ItemType Directory -Path $screens | Out-Null
-          foreach ($n in 120,126,132,138,144,150,156,162,168,174,180,186,192,198,204,210,216,222,228,234,240,246,252,258,264,270,276,282,288,294,300,306,312,318,324,330,336,342,348,354,360,366,372,378,384,390,396,402,408,414,420,426,432,438,444,450,456,462,468,474,480) {
-            $png=Join-Path (Split-Path $exe) "DuelQA-$n.png"
-            if (!(Test-Path -LiteralPath $png)) { throw "Missing game frame $n" }
-            Move-Item -LiteralPath $png -Destination $screens
+          $bad=0
+          foreach ($form in 0,1,2,3) {
+            $report=Join-Path $out "duel-$form.log"
+            $argsGame=@('/Game/Maps/SurvivalMap','-Dolina1000','-DuelArena','-DZCheck','-DuelQA',"-DuelForm=$form",'-DuelCapture','-UseFixedTimeStep','-FPS=60','-dx11','-RenderOffscreen','-unattended','-nosound','-windowed','-ResX=960','-ResY=540',"-abslog=$report")
+            $probe=Start-Process -FilePath $exe -ArgumentList $argsGame -PassThru -WorkingDirectory (Split-Path $exe)
+            if (!$probe.WaitForExit(240000)) { $probe.Kill(); throw 'Duel timeout' }
+            Get-Content -LiteralPath $report | Where-Object { $_ -match 'DuelQA |Fatal error|Assertion failed|Shader compilation failures' } | Select-Object -Last 25
+            if ($probe.ExitCode -ne 0 -or !(Select-String -LiteralPath $report -SimpleMatch 'DuelQA result=PASS' -Quiet)) { $bad+=1; Write-Host "Duel form $form failed" }
+            # Collect only the expected game renders from this new build.
+            foreach ($n in 126,144,162,180,198,216,234,252,270,288,306,324,342,360,378,396,414,432,450,468) {
+              $png=Join-Path (Split-Path $exe) "DuelQA-$n.png"
+              if (!(Test-Path -LiteralPath $png)) { throw "Missing game frame $n" }
+              Move-Item -LiteralPath $png -Destination (Join-Path $screens "Form$form-$n.png")
+            }
           }
+          if ($bad) { throw "Failed encounters: $bad" }
           $revision | Set-Content (Join-Path $screens 'revision.txt')
           "frames=$screens" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Save game viewport evidence
