@@ -1,0 +1,104 @@
+name: Ground defence UE capture 79a5d756
+on:
+  push:
+    branches: ['codex/ground-movie-79a5d756']
+permissions:
+  contents: read
+jobs:
+  capture:
+    if: github.event.created == true
+    runs-on: [self-hosted, Windows, X64, ue59]
+    timeout-minutes: 60
+    env:
+      UE_ROOT: 'D:\EPIC\UE_5.9'
+      REVISION: '79a5d7561275613ad91f517585ad9d5db8a8f244'
+    steps:
+      # Check installed engine before downloading any game code.
+      - name: Preflight
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($file in @('Engine\Build\BatchFiles\Build.bat','Engine\Binaries\Win64\UnrealEditor-Cmd.exe')) {
+            if (!(Test-Path (Join-Path $env:UE_ROOT $file))) { throw "Missing engine file: $file" }
+          }
+          git --version
+          if ($LASTEXITCODE -ne 0) { throw 'Git unavailable' }
+      # Only explicitly reviewed immutable revisions are accepted.
+      - name: Fetch and compile
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:REVISION -notmatch '^[0-9a-fA-F]{40}$') { throw 'Expected full commit SHA' }
+          # Keep Unreal intermediate paths below the Windows path limit.
+          $dir = Join-Path $env:USERPROFILE ("dz-" + [guid]::NewGuid().ToString("N").Substring(0,8))
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          git -C $dir init
+          if ($LASTEXITCODE -ne 0) { throw 'Git init failed' }
+          git -C $dir fetch --depth=1 https://github.com/sliferek2-cmyk/vg2_dzikieziemie.git $env:REVISION
+          if ($LASTEXITCODE -ne 0) { throw 'Fetch failed' }
+          git -C $dir checkout --detach FETCH_HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Checkout failed' }
+          $project = Join-Path $dir 'unreal\SurvivalStarter\SurvivalStarter.uproject'
+          if (!(Test-Path $project)) { throw 'Project missing' }
+          & (Join-Path $env:UE_ROOT 'Engine\Build\BatchFiles\Build.bat') SurvivalStarterEditor Win64 Development "-Project=$project" -WaitMutex -NoHotReloadFromIDE
+          if ($LASTEXITCODE -ne 0) { throw "Build failed: $LASTEXITCODE" }
+          # Share the exact compiled project with the automation step.
+          "DZ_PROJECT=$project" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      # Create a shared diagnostic directory before import so failures are downloadable.
+      - name: Prepare automation report
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $report = Join-Path $env:RUNNER_TEMP "dz-report-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          New-Item -ItemType Directory -Path $report | Out-Null
+          "DZ_REPORT=$report" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      # The fresh checkout contains procedural art sources, not imported UE packages.
+      - name: Import Unreal art
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $projectDir = Split-Path -Parent $env:DZ_PROJECT
+          $script = Join-Path $projectDir 'Art\ImportSurvivalArt.py'
+          $stamp = Join-Path $projectDir 'Saved\SurvivalArtImport.json'
+          $report = $env:DZ_REPORT
+          if (!(Test-Path -LiteralPath $script)) { throw 'Art import script missing' }
+          # Material compilation needs rendering enabled in the Python commandlet.
+          $editor = Join-Path $env:UE_ROOT 'Engine\Binaries\Win64\UnrealEditor-Cmd.exe'
+          & $editor "$env:DZ_PROJECT" -run=pythonscript "-script=$script" -AllowCommandletRendering -unattended -nop4 -nosplash -stdout -FullStdOutLogOutput "-abslog=$report\ArtImport.log"
+          if ($LASTEXITCODE -ne 0) { throw "Art import process failed: $LASTEXITCODE" }
+          if (!(Test-Path -LiteralPath $stamp)) { throw 'Art import success marker missing' }
+          $art = Get-Content -LiteralPath $stamp -Raw | ConvertFrom-Json
+          if ($art.materials -lt 17 -or $art.icons -lt 34) { throw 'Art import incomplete' }
+          Copy-Item -LiteralPath $stamp -Destination $report
+          Write-Host "Imported $($art.materials) materials and $($art.icons) icons."
+      # Record only this fixed game revision and verify both outcomes.
+      - name: Record two takes in Unreal
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $report = $env:DZ_REPORT
+          $log = Join-Path $report 'Movie.log'
+          $editor = Join-Path $env:UE_ROOT 'Engine\Binaries\Win64\UnrealEditor-Cmd.exe'
+          & $editor "$env:DZ_PROJECT" -game -DZGroundMovie -windowed -ResX=1280 -ResY=720 -unattended -nop4 -nosplash -nosound -stdout -FullStdOutLogOutput "-abslog=$log"
+          if ($LASTEXITCODE -ne 0) { throw 'Editor failed' }
+          $dir = Join-Path (Split-Path -Parent $env:DZ_PROJECT) 'Saved\GroundMovie'
+          foreach ($check in 'BLOCK 3','PUSH 3','BLOCK 1','PUSH 1') {
+            if (!(Select-String -Path $log -SimpleMatch "GroundMovie $check" -Quiet)) { throw "Missing $check" }
+          }
+          if (@(Get-ChildItem $dir -Filter 'take*.png').Count -ne 200) { throw 'Incomplete frames' }
+          $ff = Get-Command ffmpeg.exe -ErrorAction SilentlyContinue
+          if ($ff) {
+            & $ff.Source -v error -framerate 25 -i "$dir\take%04d.png" -vf "setpts=2*PTS,format=yuv420p" -c:v libx264 -crf 17 -movflags +faststart "$report\DZ-Ground.mp4"
+            if ($LASTEXITCODE -ne 0) { throw 'Encoding failed' }
+          } else {
+            Copy-Item -LiteralPath $dir -Destination $report -Recurse
+          }
+      # Preserve diagnostic reports even when tests fail.
+      - name: Upload automation report
+        if: always() && env.DZ_REPORT != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: ground-ue-capture
+          path: ${{ env.DZ_REPORT }}
+          if-no-files-found: error
+
