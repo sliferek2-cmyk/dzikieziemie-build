@@ -1,0 +1,79 @@
+name: DZ prune superseded packages
+on:
+  push:
+    branches: [codex/dz-storage-check]
+    paths: [.github/workflows/prune.yml]
+permissions: {}
+jobs:
+  inventory:
+    runs-on: [self-hosted, Windows, X64, ue59]
+    timeout-minutes: 15
+    steps:
+      - name: Verify active game and remove superseded outputs
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $root='D:\DZBuilds'
+          $legacy="$root\Duel115"
+          $good="$root\DzikieZiemie"
+          $src="$legacy\src"
+          $project="$src\unreal\SurvivalStarter"
+          foreach ($path in $root,$legacy,$good,$src,"$src\unreal",$project) {
+            if ((Get-Item -LiteralPath $path).Attributes -band 1024) {throw 'Linked directory'}
+          }
+          if ((Get-Content "$good\Windows\revision.txt" -Raw).Trim() -ne '857af59afe8ad7c0649f961d76c838ac843149f5') {throw 'Wrong build'}
+          if (!(Test-Path "$good\Windows\START-Dzikie-Ziemie.bat") -or !(Test-Path "$good\Windows\SurvivalStarter.exe")) {throw 'Incomplete demo'}
+          git.exe -C $src status --porcelain --untracked-files=no
+          git.exe -C $src diff --stat
+          if ($LASTEXITCODE) {throw 'Cannot check source'}
+          # Only delete explicitly audited test archives and ignored generated cache.
+          $packages=@{
+            'test-51173334287'='46c954e3a479cbeb7ec0828ba8ca0899ead61d4e'
+            'test-51174447651'='7ba65c86a217d758b349d1c681eb5f68dff0e8e2'
+            'test-51177954475'='192def230201f453364d84b69bcc4e534532b217'
+            'test-51180015274'='48a6fccec958051dcd123514051c96aa8d0f507e'
+            'test-51182962471'='de31bcde017deddf6d895ddf3e021e61a4b3ef8c'
+            'test-51184439219'='f8e5af58cc374e96cbc0c5e2def8d9fc112010e8'
+            'test-51186957590'='d48b3ad1c76787e8ec071a341a91006f4cf231fe'
+            'test-51189709572'='2b20dfbc3e2c2a0838fe2a0f417f1c21638b6072'
+            'test-51194024516'='388fff1290933305a9a55929ea68daf2a79e781c'
+            'test-51195735540'='2fbd5a8f08e0877f3866eaa35fae7e51e15c8dde'
+          }
+          $targets=@()
+          foreach ($key in $packages.Keys) {
+            $folder="$legacy\$key"
+            if (!(Test-Path $folder)) {continue}
+            if ((Get-Content "$folder\Windows\revision.txt" -Raw).Trim() -ne $packages[$key]) {throw 'Unexpected revision'}
+            $targets+=$folder
+          }
+          foreach ($key in 'Intermediate','DerivedDataCache','Saved\Cooked','Saved\StagedBuilds') {
+            if ($key.StartsWith('Saved') -and (Test-Path "$project\Saved") -and ((Get-Item "$project\Saved").Attributes -band 1024)) {continue}
+            $folder="$project\$key"
+            if (!(Test-Path $folder)) {continue}
+            $tracked=git.exe -C $project ls-files -- $key
+            if ($LASTEXITCODE -or $tracked) {continue}
+            $targets+=$folder
+          }
+          $bytes=0L
+          foreach ($folder in $targets) {
+            $queue=New-Object System.Collections.Queue
+            $queue.Enqueue((Get-Item -LiteralPath $folder))
+            while ($queue.Count) {
+              $item=$queue.Dequeue()
+              if (($item.Attributes -band 1024) -or $item.Name -match '^(SaveGames|Mods|Backups)$|\.(sav|uproject|psd|blend)$') {throw 'Protected content'}
+              if ($item.PSIsContainer) {
+                foreach ($child in Get-ChildItem -LiteralPath $item.FullName -Force) {$queue.Enqueue($child)}
+              } else {$bytes+=$item.Length}
+            }
+          }
+          $free=(Get-PSDrive D).Free
+          foreach ($folder in $targets) {
+            Remove-Item -LiteralPath $folder -Recurse -Force
+            if (Test-Path $folder) {throw 'Removal incomplete'}
+          }
+          Write-Host "Removed $($targets.Count) folders, $bytes bytes. Free delta $((Get-PSDrive D).Free-$free)"
+          foreach ($folder in Get-ChildItem $legacy -Directory -Filter 'previous-*') {
+            if ($folder.Name -match '^previous-\d+$' -and !($folder.Attributes -band 1024)) {
+              Get-ChildItem $folder.FullName -File | Group-Object Extension | Select-Object Name,Count
+            }
+          }
