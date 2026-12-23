@@ -1,0 +1,50 @@
+name: DZ verify installed version
+on:
+  push:
+    branches: [codex/dz-local-hero-857a]
+    paths: [.github/workflows/verify-install.yml]
+permissions: {}
+jobs:
+  package:
+    runs-on: [self-hosted, Windows, X64, ue59]
+    timeout-minutes: 120
+    concurrency: dz-win64-local
+    steps:
+      - name: Verify installed sources and assets on D
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          # Refuse to traverse links when pruning generated output.
+          function Assert-PlainTree([string]$Path) {
+            $q=New-Object System.Collections.Queue
+            $q.Enqueue((Get-Item -Force -LiteralPath $Path))
+            while ($q.Count) {
+              $item=$q.Dequeue()
+              if ($item.Attributes -band 1024) {throw 'Linked item in build'}
+              if ($item.PSIsContainer) {
+                foreach ($child in Get-ChildItem -LiteralPath $item.FullName -Force) {$q.Enqueue($child)}
+              }
+            }
+          }
+          $root='D:\DZBuilds'
+          $new="$root\DzikieZiemie"
+          $old="$root\Previous-51446014327"
+          $delivery="$root\Changes\51446014327"
+          foreach ($dir in $new,$old,$delivery) {Assert-PlainTree $dir}
+          $head=git -C "$new\src" rev-parse HEAD
+          if ($head -ne '095ad65fa721415fa206bf4d29b2ed2356db1188' -or (Get-Content "$new\Windows\revision.txt" -First 1) -ne $head) {throw 'Installed version mismatch'}
+          git -C "$new\src" apply --reverse --check "$delivery\HeroWin64.patch"
+          if ($LASTEXITCODE) {throw 'Installed source check failed'}
+          foreach ($file in 'START-Dzikie-Ziemie.bat','SurvivalStarter.exe','Bohater.txt','SurvivalStarter\Binaries\Win64\SurvivalStarter.exe') {
+            if ((Get-Item "$new\Windows\$file").Length -lt 1) {throw 'Missing game files'}
+          }
+          $items=@(git -C "$old\src" ls-files --others --exclude-standard)
+          $items+=@(git -C "$old\src" diff --name-only HEAD)
+          $same=0
+          foreach ($item in $items) {
+            if ($item -notmatch '^[A-Za-z0-9._/-]+$' -or $item.Contains('..')) {throw 'Unexpected filename'}
+            if (!(Test-Path "$new\src\$item")) {Write-Host "Missing $([IO.Path]::GetExtension($item))";continue}
+            if ((Get-FileHash "$old\src\$item").Hash -eq (Get-FileHash "$new\src\$item").Hash) {$same++}
+            else {Write-Host "Different $([IO.Path]::GetExtension($item))"}
+          }
+          Write-Host "Verified $head, matching $same of $($items.Count), free GiB $([math]::Round((Get-PSDrive D).Free/1GB,2))"
