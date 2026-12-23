@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   storage:
-    if: github.event.before == 'eefd7fd51e13726452230b09eb07c6c174efcb4a'
+    if: github.event.before == 'f73e285c5f795662750442573bb647b982bf965b'
     runs-on: [self-hosted, Windows, X64, ue59]
     steps:
       - shell: powershell
@@ -16,21 +16,75 @@ jobs:
           $log = Join-Path $env:RUNNER_TEMP "storage-$env:GITHUB_RUN_ID.txt"
           "STATS=$log" >> $env:GITHUB_ENV
           function Record([string]$Line) { $Line | Out-File -LiteralPath $log -Append -Encoding utf8 }
-          # Account only for DZ working trees and engine cache.
-          foreach ($d in 'C','D') { Record "$d $((Get-PSDrive $d).Free)" }
-          Record "TEMP $env:RUNNER_TEMP"
-          foreach ($folder in Get-ChildItem -LiteralPath $env:USERPROFILE -Directory -Filter 'dz-*'){
-            if ($folder.Name -cnotmatch '^dz-[0-9a-f]{8}$' -or ($folder.Attributes -band 1024)) {continue}
-            $dir=$folder.FullName
-            if (!(Test-Path "$dir\.git\config")) {continue}
-            if(!(Test-Path "$dir\.git\FETCH_HEAD")){continue}
-            $sha=Get-Content "$dir\.git\HEAD" -First 1
-            $bytes=(Get-ChildItem -LiteralPath $dir -File -Recurse -Force | Measure-Object Length -Sum).Sum
-            Record "$($folder.Name) $sha $bytes $($folder.CreationTimeUtc.ToString('s'))"
+          # Only migrate the measured detached checkouts from this runner.
+          $root='D:\DZBuilds'
+          foreach($p in $root,"$root\Legacy","$root\Valley",'D:\DZTemp','D:\DZCache'){
+            [IO.Directory]::CreateDirectory($p) | Out-Null
+            if((Get-Item -LiteralPath $p).Attributes -band 1024){throw 'Unexpected link'}
           }
-          $zen="$env:LOCALAPPDATA\UnrealEngine\Common\Zen\Data"
-          if(Test-Path $zen){Record "Zen $((Get-ChildItem $zen -File -Recurse -Force | Measure-Object Length -Sum).Sum)"}
-          Select-String -Path 'D:\EPIC\UE_5.9\Engine\Config\BaseEngine.ini' -Pattern 'ZenDataPath|ZenLocalData|EnvPathOverride=.*DataCache|Zen.AutoLaunch|DataPath=' | ForEach-Object {Record $_.Line}
+          $jobs=@'
+          dz-091e6fee d7a7f69b70ce71a1af7401f89c3cca885f4590a8 4161321274
+          dz-a31cfa9c 97d4494de4e86eacff99b784435b61fbe248b32f 4125838620
+          dz-6d14b1b5 df4d417fa72421b62da16c7f77f3eebe5a1bb165 4134078187
+          dz-443a4242 9c200da9eaa8410d9fb66a9453f983a713fc744e 4142804483
+          dz-4e5ab2b2 9c200da9eaa8410d9fb66a9453f983a713fc744e 3387738333
+          dz-722dd2d4 60aed120b6e686cb96b89a7eee19533cb028f2e6 4139790832
+          dz-3edfc0af a7604c91de43dc19767867e78558492679613181 4139182453
+          dz-7a3e265d e2b99d88ac3cf0b39b9abb6e4606b75d9a3611ac 3674899041
+          dz-2c877ebc 01ca2c6b5a27c983ce8853a8fbbbc5749bbe754f 3674781477
+          dz-05600bc8 e64d9af2f4708beee6d2aa2a552b69b31d6e11d3 3667011364
+          dz-194744dd ea2f3d814d4ede752ae5bad8116d5a9dd495e098 3761872805
+          dz-79eef5ff 7ac1ab297e08ba97bf4952b7d0db7f20c1376d8b 3665745454
+          dz-5df11caf 7ac1ab297e08ba97bf4952b7d0db7f20c1376d8b 3205186326
+          dz-2d15cd48 6fa979a6ff1c51117ebf3b680cfc63aaa2ea26b5 3665925200
+          dz-c49f92f1 25f8314f71c1798fc8dbf2adfd9282cea49e078d 3653122122
+          dz-8c2152eb ba7d9f4e5e5412958cfa6ac72ea0704b360e6870 3823301351
+          dz-b5099563 14979ade5f25ca68a97798ed6ba6ac1b0ffb357c 3610335111
+          dz-0b630c64 ebf3bb13036724187b8795a0d626c5f3b96c7caf 3615644127
+          dz-e6f507da f67a82cc69e402d523c9c0ccb6c55cc32608b885 3597095048
+          dz-44865cb8 b34aa094d92dfa71cd70e498da2c274d72b10b2d 3300541579
+          dz-32b2463c 79a5d7561275613ad91f517585ad9d5db8a8f244 3209611378
+          dz-d7539e47 79a5d7561275613ad91f517585ad9d5db8a8f244 3209611377
+          dz-c284077c fd63573c11010ce031d8d05996b9eee7177e22c0 2987457041
+          dz-f9e3b22e 092f5bb2a1e8d93682d944127e96e0d04077e47d 2995370092
+          dz-ba18b7a3 52d61003c52006bc825077d7cda3dd52ec1c1a54 2992920959
+          dz-925c8391 52d61003c52006bc825077d7cda3dd52ec1c1a54 2990901208
+          dz-c2778fc4 52d61003c52006bc825077d7cda3dd52ec1c1a54 2863722876
+          dz-fb2d7eb8 b24c17214cf90fc0b883ad2635394341ec508b8f 2977894154
+          dz-e88bf732 b24c17214cf90fc0b883ad2635394341ec508b8f 2976242850
+          dz-6f07dd97 d36e72d2d0297d6bf7b084947359e0ac06503539 2975317289
+          dz-97719a60 163d3123db5264b962198bfc09e373d2ed3315ef 2950578947
+          dz-1b6026a2 163d3123db5264b962198bfc09e373d2ed3315ef 2823582512
+          '@
+          foreach($row in ($jobs -split '\r?\n')){
+            $name,$sha,$size=$row.Split(' ')
+            if($name -cnotmatch '^dz-[0-9a-f]{8}$'){throw 'Invalid path'}
+            $src=Join-Path $env:USERPROFILE $name
+            if(!(Test-Path -LiteralPath $src)){continue}
+            $latest=$name -eq 'dz-091e6fee'
+            $dest=if($latest){"$root\Valley\LastGood"}else{"$root\Legacy\$name"}
+            if(Test-Path -LiteralPath $dest){Record "EXISTS $name";continue}
+            if((Get-Item -LiteralPath $src).Attributes -band 1024){throw 'Source redirected'}
+            if((Get-Content "$src\.git\HEAD" -First 1) -ne $sha -or !(Select-String -LiteralPath "$src\.git\FETCH_HEAD" -SimpleMatch 'sliferek2-cmyk/vg2_dzikieziemie' -Quiet)){Record "SKIP $name";continue}
+            $files=Get-ChildItem -LiteralPath $src -Recurse -Force
+            if(($files | Where-Object { $_.Attributes -band 1024 }) -or ($files | Where-Object {!$_.PSIsContainer} | Measure-Object Length -Sum).Sum -ne [long]$size){Record "CHANGED $name";continue}
+            if((Get-Process UnrealEditor,UnrealEditor-Cmd -ErrorAction SilentlyContinue)){throw 'Editor active'}
+            if((Get-PSDrive D).Free -lt (15GB+[long]$size)){throw 'D low'}
+            # First copy, then independently compare names, timestamps, lengths and total size.
+            $opts=@($src,$dest,'/E','/COPY:DAT','/DCOPY:DAT','/XJ','/R:1','/W:1','/MT:8','/NP','/NFL','/NDL','/NJH','/NJS')
+            robocopy @opts | Out-Null
+            if($LASTEXITCODE -ge 8){Record "COPYFAIL $name";continue}
+            robocopy @opts /L | Out-Null
+            if($LASTEXITCODE -ne 0){Record "DIFF $name $LASTEXITCODE";continue}
+            if((Get-ChildItem -LiteralPath $dest -Recurse -Force -File | Measure-Object Length -Sum).Sum -ne [long]$size){throw 'Size mismatch'}
+            if($latest){
+              if(!(Test-Path "$dest\unreal\SurvivalStarter\Binaries\Win64\UnrealEditor-SurvivalStarter.dll")){Record 'DLL missing';continue}
+              Set-Content -LiteralPath "$dest\.dz-managed" -Value $sha -Encoding Ascii
+            }
+            Remove-Item -LiteralPath $src -Recurse -Force
+            Record "MOVED $name $size"
+          }
+          foreach ($d in 'C','D') { Record "$d $((Get-PSDrive $d).Free)" }
           exit 0
       - uses: actions/upload-artifact@v4
         if: always() && env.STATS != ''
