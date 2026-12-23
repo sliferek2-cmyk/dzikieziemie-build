@@ -1,0 +1,56 @@
+name: DZ compare local content
+on:
+  push:
+    branches: [codex/dz-storage-check]
+    paths: [.github/workflows/dedup.yml]
+permissions: {}
+jobs:
+  inventory:
+    runs-on: [self-hosted, Windows, X64, ue59]
+    timeout-minutes: 15
+    steps:
+      - name: Preserve unique assets and configuration
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $root='D:\DZBuilds'
+          $legacy="$root\Duel115"
+          $good="$root\DzikieZiemie"
+          $src="$legacy\src"
+          $project="$src\unreal\SurvivalStarter"
+          foreach ($path in $root,$legacy,$good,$src,"$src\unreal",$project) {
+            if ((Get-Item -LiteralPath $path).Attributes -band 1024) {throw 'Linked directory'}
+          }
+          if ((Get-Content "$good\Windows\revision.txt" -Raw).Trim() -ne '857af59afe8ad7c0649f961d76c838ac843149f5') {throw 'Wrong build'}
+          if (!(Test-Path "$good\Windows\START-Dzikie-Ziemie.bat") -or !(Test-Path "$good\Windows\SurvivalStarter.exe")) {throw 'Incomplete demo'}
+          # Compare generated configuration and exact copies only.
+          $new="$good\src\unreal\SurvivalStarter"
+          $ini='Config\DefaultEngine.ini'
+          $diff=Compare-Object (Get-Content "$project\$ini") (Get-Content "$new\$ini")
+          Write-Host "Config different lines $(@($diff).Count)"
+          $diff | Where-Object SideIndicator -eq '<=' | ForEach-Object {
+            if ($_.InputObject -match '^([a-zA-Z0-9._+/-]+)=') {Write-Host "Old only key $($Matches[1])"}
+          }
+          $local=git.exe -C $src ls-files --others --exclude-standard
+          Write-Host "Untracked files $(@($local).Count)"
+          $local | Group-Object {[IO.Path]::GetExtension($_)} | Select-Object Name,Count
+          $seen=@{}
+          $count=0
+          $bytes=0L
+          $folders=@("$new\Content\SurvivalArt\TreeWind","$project\Content\SurvivalArt\TreeWind")
+          $folders+=@(Get-ChildItem $legacy -Directory -Filter 'previous-*' | Where-Object Name -Match '^previous-\d+$' | Sort-Object Name -Descending | ForEach-Object FullName)
+          foreach ($folder in $folders) {
+            if (!(Test-Path $folder) -or ((Get-Item $folder).Attributes -band 1024)) {continue}
+            foreach ($file in Get-ChildItem $folder -File -Filter '*.uasset') {
+              if ($file.Attributes -band 1024) {continue}
+              $key=$file.Name+(Get-FileHash -LiteralPath $file.FullName).Hash
+              if ($seen.ContainsKey($key) -and $folder.StartsWith("$legacy\previous-")) {
+                $bytes+=$file.Length
+                Remove-Item -LiteralPath $file.FullName -Force
+                $count++
+              } else {$seen[$key]=$file.FullName}
+            }
+            if ($folder.StartsWith("$legacy\previous-") -and !(Get-ChildItem -LiteralPath $folder -Force)) {[IO.Directory]::Delete($folder)}
+          }
+          Write-Host "Identical copies removed $count bytes $bytes"
+          Write-Host "Free now $((Get-PSDrive D).Free)"
