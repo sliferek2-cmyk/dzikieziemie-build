@@ -6,12 +6,12 @@ permissions:
   contents: read
 jobs:
   capture:
-    if: github.event.before == 'a40e1a23d5043a63d5720dc63bc256d503d0d49b'
+    if: github.event.before == '26d403137942429434cf01a35ec907e2c3cc61b9'
     runs-on: [self-hosted, Windows, X64, ue59]
     timeout-minutes: 60
     env:
       UE_ROOT: 'D:\EPIC\UE_5.9'
-      REVISION: 'b34aa094d92dfa71cd70e498da2c274d72b10b2d'
+      REVISION: 'f67a82cc69e402d523c9c0ccb6c55cc32608b885'
     steps:
       # Check installed engine before downloading any game code.
       - name: Preflight
@@ -82,6 +82,12 @@ jobs:
           & $editor "$env:DZ_PROJECT" -game -DZGroundMovie -windowed -ResX=1280 -ResY=720 -unattended -nop4 -nosplash -nosound -stdout -FullStdOutLogOutput "-abslog=$log"
           if ($LASTEXITCODE -ne 0) { throw 'Editor failed' }
           $dir = Join-Path (Split-Path -Parent $env:DZ_PROJECT) 'Saved\GroundMovie'
+          if (Test-Path -LiteralPath $dir) {
+            foreach ($n in 15,53,60,78,115,153,160,178) {
+              $frame = Join-Path $dir ('take{0:D4}.png' -f $n)
+              if (Test-Path -LiteralPath $frame) { Copy-Item -LiteralPath $frame -Destination $report }
+            }
+          }
           foreach ($check in 'BLOCK 3','PUSH 3','BLOCK 1','PUSH 1') {
             if (!(Select-String -Path $log -SimpleMatch "GroundMovie $check" -Quiet)) { throw "Missing $check" }
           }
