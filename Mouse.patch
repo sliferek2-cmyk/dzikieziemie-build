@@ -1,19 +1,34 @@
 diff --git a/tests/EngineAdapter.inc b/tests/EngineAdapter.inc
-index 839c0a2..e968b55 100644
+index 839c0a2..01d7e4e 100644
 --- a/tests/EngineAdapter.inc
 +++ b/tests/EngineAdapter.inc
-@@ -59,7 +59,10 @@ struct USurvivalVitalsComponent {
+@@ -58,8 +58,11 @@ struct USurvivalVitalsComponent {
+ };
  /** Test actor with toggles for blocked inputs. */
  struct ASurvivalCharacter {
-     bool HeroSheetOpen=false,MenuVisible=false,bStartingStyle=false,bBuildMode=false,bInventoryOpen=false,bJournalOpen=false,AttributesOpen=false,LanBound=false;
+-    bool HeroSheetOpen=false,MenuVisible=false,bStartingStyle=false,bBuildMode=false,bInventoryOpen=false,bJournalOpen=false,AttributesOpen=false,LanBound=false;
 -    int HeroSelection=0,Mode=0,HeroPreview=-1;
-+    int HeroSelection=0,Mode=0,HeroPreview=-1,TreeHover=-1;
++    bool HeroSheetOpen=false,MenuVisible=false,bStartingStyle=false,bBuildMode=false,bInventoryOpen=false,bJournalOpen=false,LanBound=false;
++    int AttributesOpen=0,HeroSelection=0,Mode=0,HeroPreview=-1,TreeHover=-1;
 +    float TreeX=-1.f,TreeY=-1.f;
 +    void TreePointer(float,float,bool);
 +    void SetTreeCursor(bool Open){assert(Open==HeroSheetOpen);}
      USurvivalInventoryComponent* Inventory{};
      USurvivalVitalsComponent* Vitals{};
      int GetNetMode() const{return Mode;}
+@@ -96,9 +99,9 @@ int main(){
+     C.bInventoryOpen=true; C.TrainHero();assert(I.Training.Free()==1);
+     C.bInventoryOpen=false; H.Labels.clear();H.DrawHeroSheet(C);
+     assert(H.Labels.find("END")!=std::string::npos);
+-    C.InspectHeroNode();assert(C.HeroPreview==2);C.TrainHero();assert(I.Training.Free()==1);
+-    C.InspectHeroNode();assert(C.HeroPreview==0);C.InspectHeroNode();assert(C.HeroPreview==1);
+-    C.TrainHero();C.TrainHero();assert(I.Training.Bonus(0)==6 && I.Training.Free()==0);
++    C.InspectHeroNode();assert(C.HeroPreview==1);C.TrainHero();assert(I.Training.Free()==1);
++    for(int J=0;J<4;++J){C.InspectHeroNode();} assert(C.HeroPreview==0);
++    C.TrainHero();C.TrainHero();assert(I.Training.Bonus(0)==6 && I.Training.Free()==1);
+     V.AdvanceVitals(12.f,false);assert(std::abs(V.Vitals.Hunger-99.06f)<.001f);
+     assert(V.Vitals.Thirst==98.5f && V.OnVitalsUpdated.N==1);
+     for(int A=0;A<4;++A){H.DrawHeroSheet(C);C.NextDiscipline();}
 @@ -107,5 +110,22 @@ int main(){
      C.TrainHero();C.NextDiscipline();C.TrainHero();assert(I.Training.AttributePoints()==0);
      for(int A=0;A<4;++A){H.DrawHeroSheet(C);C.NextDiscipline();}
@@ -21,24 +36,214 @@ index 839c0a2..e968b55 100644
 +    C.ToggleHeroSheet();
 +    I.Training=DzHero::Progress{};
 +    I.Training.Practice[0]=100;
-+    C.TreePointer(188,502,false);
-+    assert(C.TreeHover==1 && C.HeroPreview==1 && I.Training.Talents[0]==0);
-+    C.TreePointer(145,359,true);
++    C.TreePointer(133,679,false);
++    assert(C.TreeHover==0 && C.HeroPreview==0 && I.Training.Talents[0]==0);
++    C.TreePointer(133,575,true);
 +    assert(I.Training.Talents[0]==0);
-+    C.TreePointer(188,502,true);C.TreePointer(188,502,true);
-+    assert(I.Training.Talents[0]==1 && C.HeroPreview==1);
++    C.TreePointer(133,679,true);C.TreePointer(133,679,true);
++    assert(I.Training.Talents[0]==1 && C.HeroPreview==0);
 +    C.TreePointer(1300,740,true);assert(I.Training.Talents[0]==1);
-+    C.TreePointer(145,359,false);C.TreePointer(1300,740,true);assert(I.Training.Talents[0]==2);
++    C.TreePointer(133,575,false);C.TreePointer(1300,740,true);assert(I.Training.Talents[0]==2);
 +    C.TreePointer(700,860,true);assert(C.AttributesOpen);
-+    C.TreePointer(274,624,true); C.TreePointer(274,624,true);
++    C.TreePointer(133,679,true); C.TreePointer(133,679,true);
 +    assert(I.Training.Attributes[0]==1);
 +    C.TreePointer(950,860,true);assert(!C.SheetVisible());
-+    C.TreePointer(449,562,true);assert(I.Training.Attributes[1]==0);
++    C.TreePointer(363,679,true);assert(I.Training.Attributes[1]==0);
 +    std::cout<<"PASS: mouse hover, duplicate clicks, locked nodes, buy button, tabs and dismissal\n";
      std::cout<<"PASS: input, HUD labels, practice, training and vitals (engine adapter)\n";
  }
+diff --git a/tests/HeroTests.cpp b/tests/HeroTests.cpp
+index b75dfac..1822c16 100644
+--- a/tests/HeroTests.cpp
++++ b/tests/HeroTests.cpp
+@@ -21,7 +21,7 @@ static DzWorld::Snapshot Lesson(){
+ static void Rules(){
+     auto S=Lesson();
+     auto& P=S.Hero;
+-    assert(P.Valid() && P.Total()==0 && P.Level()==1 && P.Free()==0);
++    assert(P.Valid() && P.Total()==0 && P.Level()==1 && P.Free()==1);
+     assert(P.Stamina(true)==-14.f && P.Stamina(false)==9.f && P.Period(Ore)==1.f);
+     for(int I:{-1,4,100}){
+         assert(!Discovered(I,S.Story) && !P.Train(I) && !P.Eligible(I));
+@@ -33,23 +33,32 @@ static void Rules(){
+             Progress Trial;
+             Trial.Practice[I]=X;
+             assert(Trial.Rank(I)==(X>=10)+(X>=30)+(X>=60)+(X>=100)+(X>=150));
+-            assert(Trial.Level()==1+(X>=10)+(X>=30)+(X>=65)+(X>=140));
++            assert(Trial.Level()==1);
+         }
+     }
+-    assert(P.Earn(Battle,1,S.Story)==10 && P.Free()==1);
+-    assert(P.Train(Battle) && !P.Train(Battle) && P.Bonus(Battle)==6);
+-    assert(P.Stamina(false)>9 && P.Stamina(true)==-14);
+-    assert(P.Earn(Craft,30,S.Story)==60 && P.Level()==4);
+-    assert(P.Train(Craft) && P.Train(Craft) && !P.Train(Craft));
+-    assert(P.Stamina(true)>-14 && P.Free()==0);
++    float Cm=0;
++    assert(!P.Travel(Cm,0,S.Story) && !P.Travel(Cm,1001,S.Story));
++    for(int I=1;I<=10;I++)assert(P.Travel(Cm,1000,S.Story)==(I==10));
++    assert(P.Total()==1 && P.Earn(Battle,1,S.Story)==10 && P.Free()==2);
++    assert(P.Train(Battle) && P.Bonus(Battle)==6);
++    assert(P.Earn(Craft,30,S.Story)==60 && P.Level()==2);
++    for(int I=0;I<3;++I)assert(P.Train(Craft));
++    assert(!P.Train(Craft) && P.Free()==1 && P.Stamina(true)>-14);
++    for(int I=0;I<3;++I)P.Earn(I,2147483647,S.Story);
++    assert(P.Gather()==155 && P.Level()==2);
++    assert(!P.Explore(0,0,S.Story));
++    for(int L=3;L<=50;++L){
++        P.Advance(10);
++        assert(P.Level()==L && P.Passive()==2*(L/10) && P.Free()==L-1);
++    }
++    assert(P.Advance(2147483647)==0);
+     for(int I=0;I<4;++I){
+-        while(P.Earn(I,2147483647,S.Story)){}
+-        assert(P.Practice[I]==150);
++        for(int J=0;J<5;++J)assert(P.Explore(I,J,S.Story) && P.Valid());
++        assert(!P.Explore(I,5,S.Story));
++        while(P.Train(I)){}
++        assert(P.Talents[I]==(I==Ore?0:5));
+     }
+-    assert(P.Level()==7 && P.Total()==600 && P.Free()==3);
+-    assert(P.Train(Wood) && P.Train(Wood) && P.Train(Ore) && !P.Train(Ore));
+-    assert(P.Valid() && std::abs(1.f/P.Period(Wood)-.85f)<.00001f);
+-    assert(P.Bonus(Ore)==10 && P.Bonus(Craft)==15);
++    assert(P.Passive()==0 && P.Speed()>1.14f && P.Period(Wood)>1.8f && P.Stamina(false)>12);
+     assert(S.Story.EnterSandbox());
+     Progress Fresh;
+     assert(!Fresh.Earn(Ore,1,S.Story));
+@@ -67,19 +76,19 @@ static void Corruption(){
+     auto S=Lesson();
+     DzWorld::Stream Data;
+     assert(S.Save(Data));
+-    const auto N=Data.Words.size()-4;
++    const auto N=Data.Words.size()-9;
+     for(int I=1;I<=8;++I){
+         auto Bad=Data;
+-        Bad.Words[N-I]=I>4?151:3;
++        Bad.Words[N-I]=I>4?151:6;
+         assert(!Restore(Bad,S));
+         Bad.Words[N-I]=-1;
+         assert(!Restore(Bad,S));
+     }
+     auto Bad=Data;
+-    Bad.Words[N-1]=1;
++    Bad.Words[N-2]=1;
+     assert(!Restore(Bad,S));
+     Bad.Words[N-5]=60;
+-    Bad.Words[N-1]=2;
++    Bad.Words[N-2]=2;
+     assert(!Restore(Bad,S));
+     Bad=Data;
+     Bad.Words.push_back(0);
+@@ -106,8 +115,8 @@ static void Campaign(){
+         S.Story.ObserveGathering(S.Pack);
+         assert(TreeNode.Collect(S.Pack)!=Result::Collected);
+     }
+-    assert(S.Story.AllowsRecipe(0) && S.Hero.Level()==2);
+-    assert(S.Hero.Train(Wood) && S.Hero.Free()==0);
++    assert(S.Story.AllowsRecipe(0) && S.Hero.Level()==1);
++    assert(S.Hero.Train(Wood) && S.Hero.Free()==1);
+     const int Made=SurvivalEquipment::CraftBatch(S.Pack,0,5);
+     assert(Made==3 && S.Hero.Earn(Craft,Made,S.Story)==6);
+     S.Story.Crafted(0);
+@@ -115,18 +124,21 @@ static void Campaign(){
+     assert(S.Save(Data));
+     DzWorld::Snapshot Copy;
+     assert(Restore(Data,Copy));
+-    assert(Copy.Hero.Total()==18 && Copy.Hero.Bonus(Wood)==6 && Copy.Hero.Free()==0);
++    assert(Copy.Hero.Total()==0 && Copy.Hero.Bonus(Wood)==6 && Copy.Hero.Free()==1);
+     assert(Copy.Story.GetStage()==S.Story.GetStage());
+     DzWorld::Stream Again;
+     assert(Copy.Save(Again) && Again.Words==Data.Words);
++    Data.Words.resize(Data.Words.size()-5);
++    Data.Words[0]=7;
++    assert(Restore(Data,Copy) && Copy.Hero.Level()==2 && Copy.Hero.Talents[0]==1);
+     Data.Words.resize(Data.Words.size()-4);
+     Data.Words[0]=6;
+     Copy.Hero.Attributes[0]=1;
+     assert(Restore(Data,Copy) && Copy.Hero.Bonus(Wood)==6 && Copy.Hero.AttributePoints()==2);
+-    assert(Copy.Hero.Total()==18 && Copy.Hero.Attributes[0]==0);
++    assert(Copy.Hero.Total()==10 && Copy.Hero.Attributes[0]==0);
+     Data.Words.resize(Data.Words.size()-8);
+     Data.Words[0]=5;
+-    assert(Restore(Data,Copy) && Copy.Hero.Total()==0 && Copy.Hero.Free()==0);
++    assert(Restore(Data,Copy) && Copy.Hero.Total()==0 && Copy.Hero.Free()==1);
+     assert(Copy.Story.GetStage()==S.Story.GetStage());
+ }
+ 
+@@ -141,28 +153,28 @@ static void Attributes(){
+     assert(P.RewardFor(-1,1)==0 && P.RewardFor(Ore,0)==0);
+     P.Practice[Wood]=10;
+     assert(!P.Invest(Strength,S.Story));
+-    P.Practice[Wood]=30;
++    P.Advance(10);
+     assert(P.Invest(Strength,S.Story) && !P.Invest(Strength,S.Story));
+     for(int I=0;I<4;++I){
+         P=Progress{};
+-        P.Practice[Battle]=140;
+-        for(int Tier=1;Tier<=3;++Tier){
++        P.Advance(40);
++        for(int Tier=1;Tier<=5;++Tier){
+             assert(P.Invest(I,S.Story));
+-            assert(P.Valid() && P.AttributePoints()==5-Tier && P.Free()==4);
++            assert(P.Valid() && P.AttributePoints()==5-Tier && P.Free()==5-Tier);
+         }
+         assert(!P.Invest(I,S.Story) && !P.Required(I));
+-        assert(std::abs(P.StrikePower(100,false,35,70)-(I==Strength?120.f:100.f))<.001f);
+-        assert(std::abs(P.StrikePower(100,true,35,70)-(I==Dexterity?120.f:100.f))<.001f);
+-        assert(std::abs(P.StrikePower(100,false,36,70)-(I==Strength?112.f:100.f))<.001f);
+-        assert(std::abs(P.StrikePower(100,true,35,69)-(I==Dexterity?112.f:100.f))<.001f);
++        assert(std::abs(P.StrikePower(100,false,35,70)-(I==Strength?128.f:100.f))<.001f);
++        assert(std::abs(P.StrikePower(100,true,35,70)-(I==Dexterity?128.f:100.f))<.001f);
++        assert(std::abs(P.StrikePower(100,false,36,70)-(I==Strength?120.f:100.f))<.001f);
++        assert(std::abs(P.StrikePower(100,true,35,69)-(I==Dexterity?120.f:100.f))<.001f);
+         assert(P.Starvation()==(I==Endurance?1.5f:2.f));
+-        assert(std::abs(P.Stamina(true)-(I==Endurance?-12.32f:-14.f))<.001f);
+-        assert(P.Earn(Craft,2,S.Story)==(I==Intellect?10:4));
++        assert(std::abs(P.Stamina(true)-(I==Endurance?-11.2f:-14.f))<.001f);
++        assert(P.Earn(Craft,2,S.Story)==(I==Intellect?14:4));
+         assert(P.Earn(Ore,1,S.Story)==(I==Intellect?7:5));
+         DzWorld::Stream Data;
+         assert(S.Save(Data));
+         DzWorld::Snapshot Copy;
+-        assert(Restore(Data,Copy) && Copy.Hero.Attributes[I]==3);
++        assert(Restore(Data,Copy) && Copy.Hero.Attributes[I]==5);
+         Data.Words.back()=4;
+         assert(!Restore(Data,Copy));
+     }
+diff --git a/tests/LanProfiles.cpp b/tests/LanProfiles.cpp
+index a92c20f..46b1a05 100644
+--- a/tests/LanProfiles.cpp
++++ b/tests/LanProfiles.cpp
+@@ -14,6 +14,9 @@ static DzWorld::Stream Owner(int Path){
+     assert(DzLan::Spend(A.Hero,A.Story,Path,true,0));
+     assert(!DzLan::Spend(A.Hero,A.Story,-1,true,0));
+     assert(!DzLan::Spend(A.Hero,A.Story,4,false,0));
++    A.Hero.Advance(Path==0?10:20);
++    assert(DzLan::Spend(A.Hero,A.Story,5,false,0));
++    assert(!DzLan::Spend(A.Hero,A.Story,5,false,0));
+     DzWorld::Stream Out;
+     assert(DzLan::Transfer(Out,A));
+     return Out;
+@@ -25,7 +28,7 @@ int main(){
+     DzWorld::Snapshot Guest,Host;
+     assert(DzLan::Decode(B.Words,Guest) && DzLan::Decode(A.Words,Host));
+     assert(Host.Hero.Level()==2 && Guest.Hero.Level()==3);
+-    assert(Host.Hero.Total()==12 && Guest.Hero.Total()==30);
++    assert(Host.Hero.Total()==10 && Guest.Hero.Total()==20);
+     assert(Host.Hero.Attributes[0]==1 && Host.Hero.Attributes[1]==0);
+     assert(Guest.Hero.Talents[1]==1 && Guest.Hero.Talents[0]==0);
+     for(size_t N=0;N<A.Words.size();++N){
+@@ -39,6 +42,6 @@ int main(){
+     assert(!DzLan::Decode(A.Words,Guest));
+     A.Words.resize(DzLan::MaxWords+1);
+     assert(!DzLan::Decode(A.Words,Guest));
+-    assert(Guest.Hero.Total()==30 && Guest.Hero.Attributes[1]==1);
++    assert(Guest.Hero.Total()==20 && Guest.Hero.Attributes[1]==1);
+     std::cout<<"PASS: personal frames, reversed joins, duplicate purchases, invalid rank and corrupt data\n";
+ }
 diff --git a/tests/TreeTests.cpp b/tests/TreeTests.cpp
-index 88ce681..fbfd6f3 100644
+index 88ce681..5de18f6 100644
 --- a/tests/TreeTests.cpp
 +++ b/tests/TreeTests.cpp
 @@ -3,6 +3,7 @@
@@ -49,7 +254,7 @@ index 88ce681..fbfd6f3 100644
  #define TEXT(x) x
  using TCHAR=char;
  struct FLinearColor {
-@@ -43,6 +44,21 @@ int main(){
+@@ -43,22 +44,42 @@ int main(){
      for(const auto& Path:DzTree::Nodes){
          assert(Path[2].Y-125>124 && Path[2].Y-92+22<Path[2].Y-66);
      }
@@ -57,9 +262,9 @@ index 88ce681..fbfd6f3 100644
 +    for(const auto& WH:std::vector<std::pair<int,int>>{{1600,900},{1280,720},{2560,1080},{1024,768},{3840,2160}}){
 +        auto [W,H]=WH;
 +        const float S=std::min(W/1600.f,H/900.f);
-+        for(int I=0;I<4;++I)for(int J=0;J<3;++J){
++        for(int I=0;I<4;++I)for(int J=0;J<5;++J){
 +            auto At=DzTree::Nodes[I][J];
-+            assert(DzTree::Hit(DzTree::ToBoard(W*.5f+(At.X-800)*S,H*.5f+(At.Y-450)*S,W,H))==3*I+J);
++            assert(DzTree::Hit(DzTree::ToBoard(W*.5f+(At.X-800)*S,H*.5f+(At.Y-450)*S,W,H))==5*I+J);
 +            assert(DzTree::Hit({At.X+47,At.Y})==DzTree::Outside);
 +        }
 +    }
@@ -71,19 +276,35 @@ index 88ce681..fbfd6f3 100644
      int Frames=0;
      for(int Phase=0;Phase<3;Phase++){
          if(Phase==1){Story.Talk(Pack);P.Practice[0]=10;}
-@@ -60,5 +76,10 @@ int main(){
+         if(Phase==2){P.Practice[0]=150;assert(P.Train(0) && P.Train(0));}
+-        for(bool Traits:{false,true})for(int I=0;I<4;I++)for(int J=-1;J<3;J++){
++        for(int Traits:{0,1,2})for(int I=0;I<4;I++)for(int J=-1;J<5;J++){
+             DzTree::Page Page{P,Story,I,Traits,J};
+             Probe B;DzTree::Render(B,Page);
+-            assert(B.art && B.nodes==15 && B.lines==72 && B.labels>=23);
+-            assert(Page.Focus()>=0 && Page.Focus()<3);
+-            assert(Page.Points()==(Traits?P.AttributePoints():P.Free()));
++            assert(B.art && B.nodes==23 && B.lines==120 && B.labels>=23);
++            assert(Page.Focus()>=0 && Page.Focus()<5);
++            assert(Page.Points()==(Traits==2?P.Budget(I):(!Traits && I<3?P.Rank(I)-P.Talents[I]:P.Free())));
+             assert(DzTree::Current(P,I,Traits,J)==(J<0 || J==DzTree::Next(P,I,Traits)));
+             if(!Phase)assert(!Page.Ready());
+-            if(Phase==1 && !Traits && I==0) assert(Page.Ready()==(J==-1 || J==1));
+-            if(Phase==2 && !Traits && I==0) assert(!Page.Ready() && Page.Hint().find("znasz")!=std::string::npos);
++            if(Phase==1 && !Traits && I==0) assert(Page.Ready()==(J==-1 || J==0));
++            if(Phase==2 && !Traits && I==0 && J>=0 && J<2) assert(!Page.Ready() && Page.Hint().find("znasz")!=std::string::npos);
              ++Frames;
          }
      }
-+    for(bool Traits:{false,true})for(int I=0;I<4;++I)for(int J=0;J<3;++J){
-+        DzTree::Page V{P,Story,I,Traits,J,DzTree::Nodes[I][J],I*3+J};
++    for(int Traits:{0,1,2})for(int I=0;I<4;++I)for(int J=0;J<5;++J){
++        DzTree::Page V{P,Story,I,Traits,J,DzTree::Nodes[I][J],I*5+J};
 +        Probe B;DzTree::Render(B,V);
-+        assert(B.lines==87 && B.labels>=25);
++        assert(B.lines==135 && B.labels>=25);
 +    }
      std::cout<<"PASS: "<<Frames<<" tree states, purchase guard, captions, icons, edges and bounds\n";
  }
 diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.cpp b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.cpp
-index dd05b0f..6b612ef 100644
+index dd05b0f..024a25b 100644
 --- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.cpp
 +++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.cpp
 @@ -226,6 +226,10 @@ void ASurvivalCharacter::Tick(float DeltaSeconds)
@@ -97,7 +318,22 @@ index dd05b0f..6b612ef 100644
      if(!bStyleStarted) StartCreator();
      if(GetNetMode()==NM_Standalone && FParse::Param(FCommandLine::Get(),TEXT("DZValleyBattle")))ValleyBattle(DeltaSeconds);
      static const bool Probe=FParse::Param(FCommandLine::Get(),TEXT("DZCheck"));
-@@ -298,7 +302,7 @@ bool ASurvivalCharacter::EyeView() const
+@@ -264,7 +268,13 @@ void ASurvivalCharacter::Tick(float DeltaSeconds)
+     if(bBuildMode && !bInventoryOpen) DrawBuildPreview();
+     const bool bActiveSprint=SurvivalMovement::CanSprint(bSprintHeld,bCrouchHeld,bIsCrouched,bInventoryOpen,Vitals && Vitals->CanSprint(),GetVelocity().SizeSquared2D()>25.f);
+     if (Vitals) Vitals->SetWantsSprint(bActiveSprint);
+-    GetCharacterMovement()->MaxWalkSpeed = bActiveSprint ? SurvivalMovement::SprintSpeed : SurvivalMovement::WalkSpeed;
++    const float Pace=Inventory?Inventory->HeroStats().Speed():1.f;
++    GetCharacterMovement()->MaxWalkSpeed = Pace*(bActiveSprint ? SurvivalMovement::SprintSpeed : SurvivalMovement::WalkSpeed);
++    if(HasAuthority() && Inventory && Vitals && Vitals->GetVitals().Health>0.f && !RidingDemo &&
++       (GetNetMode()==NM_Standalone || LanBound) && GetCharacterMovement()->IsMovingOnGround() &&
++       !GetCharacterMovement()->GetCurrentAcceleration().IsNearlyZero() && !FParse::Param(FCommandLine::Get(),TEXT("DuelArena"))){
++        Inventory->Training.Travel(TravelCm,float(GetVelocity().Size2D())*DeltaSeconds,Inventory->GetStory());
++    }
+     const bool LocalDemo=GetNetMode()==NM_Standalone && IsLocallyControlled();
+     if(LocalDemo) DemoTick(DeltaSeconds);
+     UpdateCameraZoom(DeltaSeconds);
+@@ -298,7 +308,7 @@ bool ASurvivalCharacter::EyeView() const
  /** Maps wheel movement to the active camera. */
  void ASurvivalCharacter::ZoomCamera(float Value)
  {
@@ -106,7 +342,7 @@ index dd05b0f..6b612ef 100644
      if(bBuildMode && FMath::Abs(Value)>.01f){
          if(BuildPointer()) ShiftPlan(Value<0?1:-1);
          else if(!Removing) BuildQuarter=(BuildQuarter+(Value>0?1:3))%4;
-@@ -613,6 +617,7 @@ ASurvivalMentorActor* ASurvivalCharacter::FindNearbyMentor() const
+@@ -613,6 +623,7 @@ ASurvivalMentorActor* ASurvivalCharacter::FindNearbyMentor() const
  /** The journal overlays the right side while the game continues in real time. */
  void ASurvivalCharacter::ToggleJournal()
  {
@@ -114,7 +350,7 @@ index dd05b0f..6b612ef 100644
      if(bBuildMode) ToggleBuild();
      if(bInventoryOpen) ToggleInventory();
      bJournalOpen=!bJournalOpen;
-@@ -639,6 +644,7 @@ void ASurvivalCharacter::EnableSandbox()
+@@ -639,6 +650,7 @@ void ASurvivalCharacter::EnableSandbox()
  /** Switches input focus and mouse visibility for backpack navigation. */
  void ASurvivalCharacter::ToggleInventory()
  {
@@ -122,7 +358,7 @@ index dd05b0f..6b612ef 100644
      if(bClimbing || bStartingStyle || MenuVisible) return;
      if(StyleRow>=0) {Appearance=PreviousStyle;StyleRow=-1;bPortrait=false;}
      bInventoryOpen=!bInventoryOpen;
-@@ -739,6 +745,7 @@ void ASurvivalCharacter::MarkOrMove()
+@@ -739,6 +751,7 @@ void ASurvivalCharacter::MarkOrMove()
  /** Selects a visible inventory cell by clicking on the Canvas HUD. */
  void ASurvivalCharacter::InventoryClick()
  {
@@ -130,7 +366,7 @@ index dd05b0f..6b612ef 100644
      if(MenuVisible){MenuAction(PanelHit(true));return;}
      if(bClimbing)return;
      if(!bInventoryOpen) {
-@@ -794,6 +801,7 @@ void ASurvivalCharacter::InventoryClick()
+@@ -794,6 +807,7 @@ void ASurvivalCharacter::InventoryClick()
  /** Right-click studies an eligible recipe or unequips an occupied equipment slot. */
  void ASurvivalCharacter::InventoryUnequipClick()
  {
@@ -138,7 +374,7 @@ index dd05b0f..6b612ef 100644
      if(bBuildMode && GetNetMode()==NM_Standalone){if(BuildPointer()) OpenPlans(false); else Removing=!Removing;return;}
      if(StyleRow>=0) return;
      if(!bInventoryOpen || !Inventory || !Vitals || Vitals->GetVitals().Health<=0.f) return;
-@@ -810,9 +818,9 @@ void ASurvivalCharacter::InventoryUnequipClick()
+@@ -810,9 +824,9 @@ void ASurvivalCharacter::InventoryUnequipClick()
      if(Cell>=0) {MarkedSlot=-1;SelectSlot(Cell);UseSelected();}
  }
  /** Avoids turning the world camera while selecting items. */
@@ -150,7 +386,7 @@ index dd05b0f..6b612ef 100644
  /** Avoids jumping while the backpack is open. */
  void ASurvivalCharacter::TryJump() { if(!bClimbing && !bInventoryOpen && !bCrouchHeld && !bIsCrouched) Jump(); }
  
-@@ -826,7 +834,7 @@ void ASurvivalCharacter::BuilderInput()
+@@ -826,7 +840,7 @@ void ASurvivalCharacter::BuilderInput()
  {
      auto* PC=Cast<APlayerController>(Controller);
      if(!PC) return;
@@ -159,7 +395,7 @@ index dd05b0f..6b612ef 100644
      PC->bShowMouseCursor=Cursor;
      if(Cursor){
          FInputModeGameAndUI Mode;
-@@ -839,6 +847,7 @@ void ASurvivalCharacter::BuilderInput()
+@@ -839,6 +853,7 @@ void ASurvivalCharacter::BuilderInput()
  /** Pause only the local game and preserve the creator's own pause. */
  void ASurvivalCharacter::EscapeMenu()
  {
@@ -167,7 +403,7 @@ index dd05b0f..6b612ef 100644
      if(GetNetMode()!=NM_Standalone) return;
      if(BuildPointer() && !MenuVisible){OpenPlans(false);return;}
      MenuVisible=!MenuVisible;
-@@ -898,6 +907,7 @@ bool ASurvivalCharacter::BuildRay(FVector& Origin,FVector& Dir) const
+@@ -898,6 +913,7 @@ bool ASurvivalCharacter::BuildRay(FVector& Origin,FVector& Dir) const
  /** Toggle the local construction hammer and restore normal input on exit. */
  void ASurvivalCharacter::ToggleBuild()
  {
@@ -175,7 +411,7 @@ index dd05b0f..6b612ef 100644
      if(bClimbing || bInventoryOpen || MenuVisible) return;
      Strip=1;
      bBuildMode=!bBuildMode;
-@@ -1468,7 +1478,7 @@ void ASurvivalCharacter::ContinueGathering()
+@@ -1468,7 +1484,7 @@ void ASurvivalCharacter::ContinueGathering()
      auto* Node=Cast<ASurvivalHarvestActor>(HeldNode.Get());
      if(!Node) return;
      const auto* PC=Cast<APlayerController>(Controller);
@@ -184,9 +420,11 @@ index dd05b0f..6b612ef 100644
         !Vitals || Vitals->GetVitals().Health<=0.f || !Node->CanContinue(ActiveHarvestTool()) ||
         FindInteractionTarget()!=Node) {
          HeldNode.Reset();
-@@ -2288,25 +2298,78 @@ void ASurvivalCharacter::CheckHeroProgress()
+@@ -2287,26 +2303,92 @@ void ASurvivalCharacter::CheckHeroProgress()
+             Inventory->CollectHarvest(TreeNode);
          }
          Inventory->Craft(0,3);
++        Inventory->PracticeHero(DzHero::Battle);
      }
 -    if(Frame==20) ToggleHeroSheet();
 -    if(Frame==25 && !Reload) TrainHero();
@@ -194,39 +432,54 @@ index dd05b0f..6b612ef 100644
 -    if(Frame==27 && !Reload) TrainHero();
 -    if(Frame==28) NextDiscipline();
 -    if(Frame==29 && !Reload) TrainHero();
+-    if(Frame==35 && !Reload) SaveWorld();
 +    // Send real game input events to the same click action used by the player.
 +    const auto Click=[&](float X,float Y){
 +        SampleTreeMouse(X,Y);
 +        PC->InputKey(FInputKeyEventArgs(nullptr,INPUTDEVICEID_NONE,EKeys::LeftMouseButton,IE_Pressed,1.f,false,0));
 +        PC->InputKey(FInputKeyEventArgs(nullptr,INPUTDEVICEID_NONE,EKeys::LeftMouseButton,IE_Released,0.f,false,0));
 +    };
-+    if(Frame==17){ToggleHeroSheet();SampleTreeMouse(146,359);}
-+    if(Frame==18 && !Reload) Click(146,359);
++    if(Frame==17){ToggleHeroSheet();SampleTreeMouse(133,471);}
++    if(Frame==18 && !Reload) Click(133,471);
 +    if(Frame==20 && !Reload){
-+        TreeMouseQA=HeroSelection==0 && HeroPreview==2 && Inventory->HeroStats().Free()==1;
-+        SampleTreeMouse(213,519);
++        TreeMouseQA=HeroSelection==0 && HeroPreview==2 && Inventory->HeroStats().Free()==2;
++        SampleTreeMouse(148,686);
 +    }
 +    if(Frame==22 && !Reload){
-+        TreeMouseQA=TreeMouseQA && TreeHover==1 && HeroPreview==1 && Inventory->HeroStats().Free()==1;
++        TreeMouseQA=TreeMouseQA && TreeHover==0 && HeroPreview==0 && Inventory->HeroStats().Free()==2;
 +        FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/TEXT("Mysz.png"),false,false);
 +    }
-+    if((Frame==23 || Frame==25) && !Reload)Click(213,519);
++    if((Frame==23 || Frame==25) && !Reload)Click(148,686);
 +    if(Frame==27)Click(710,859);
-+    if(Frame==29 && !Reload)Click(281,625);
-+    if(Frame==31 && !Reload)SampleTreeMouse(460,566);
++    if(Frame==29 && !Reload)Click(133,679);
++    if(Frame==31 && !Reload)SampleTreeMouse(363,679);
 +    if(Frame==32 && !Reload)Click(1335,730);
 +    if(Frame==34) {
 +        TreeMouseQA=TreeMouseQA && AttributesOpen && !HeldNode.IsValid() && !CombatHeld(EKeys::LeftMouseButton);
 +        UE_LOG(LogTemp,Display,TEXT("TreeMouseQA ok=%d reload=%d"),int(TreeMouseQA),int(Reload));
 +    }
-     if(Frame==35 && !Reload) SaveWorld();
++    if(Frame==35)Click(710,859);
++    if(Frame==36 && !Reload) {
++        for(int I=0;I<8;++I) Inventory->PracticeHero(DzHero::Battle);
++        Click(133,679);
++    }
++    if(Frame==38 && !Reload)Click(363,679);
++    if(Frame==40 && !Reload)Click(737,679);
++    if(Frame==42 && !Reload){
++        Click(967,679);
++        SaveWorld();
++    }
++    if(Frame==44)SampleTreeMouse(751,583);
++    if(Frame==46 && !Reload)FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/TEXT("Survival.png"),false,false);
      if(Frame==50){
          const auto& P=Inventory->HeroStats();
-         const bool TraitsOk=AttributesOpen && P.Attributes[DzHero::Strength]==1 &&
-             P.Attributes[DzHero::Dexterity]==1 && P.AttributePoints()==0;
+-        const bool TraitsOk=AttributesOpen && P.Attributes[DzHero::Strength]==1 &&
+-            P.Attributes[DzHero::Dexterity]==1 && P.AttributePoints()==0;
++        const bool TraitsOk=AttributesOpen==2 && P.Attributes[DzHero::Strength]==1 &&
++            P.Attributes[DzHero::Dexterity]==1 && P.AttributePoints()==7 && P.Passive()==0 && P.Field[0]==1 && P.Field[1]==1 && P.Field[2]==1 && P.Field[3]==1;
          UE_LOG(LogTemp,Display,TEXT("TraitsQA ok=%d reload=%d"),int(TraitsOk),int(Reload));
 -        const bool Ok=TraitsOk && SheetVisible() && P.Total()==18 && P.Level()==2 && P.Free()==0 && P.Bonus(DzHero::Wood)==6;
-+        const bool Ok=TreeMouseQA && TraitsOk && SheetVisible() && P.Total()==18 && P.Level()==2 && P.Free()==0 && P.Bonus(DzHero::Wood)==6;
++        const bool Ok=TreeMouseQA && TraitsOk && SheetVisible() && P.Total()==90 && P.Level()==10 && P.Free()==7 && P.Bonus(DzHero::Wood)==6;
          UE_LOG(LogTemp,Display,TEXT("DZHeroQA ok=%d reload=%d xp=%d level=%d wood=%d"),int(Ok),int(Reload),P.Total(),P.Level(),P.Bonus(DzHero::Wood));
          UKismetSystemLibrary::QuitGame(this,PC,EQuitPreference::Quit,false);
      }
@@ -271,7 +524,7 @@ index dd05b0f..6b612ef 100644
  bool ASurvivalCharacter::SheetVisible() const
  {
      return HeroSheetOpen && Inventory && Vitals && Vitals->GetVitals().Health>0.f &&
-@@ -2321,12 +2384,15 @@ void ASurvivalCharacter::ToggleHeroSheet()
+@@ -2321,12 +2403,15 @@ void ASurvivalCharacter::ToggleHeroSheet()
      HeroSheetOpen=!HeroSheetOpen;
      if(!SheetVisible()) HeroSheetOpen=false;
      if(!HeroSheetOpen) AttributesOpen=false;
@@ -284,16 +537,16 @@ index dd05b0f..6b612ef 100644
  void ASurvivalCharacter::ToggleAttributes()
  {
 -    if(SheetVisible()){AttributesOpen=!AttributesOpen;HeroPreview=-1;}
-+    if(SheetVisible()){AttributesOpen=!AttributesOpen;HeroPreview=-1;TreeHover=-1;}
++    if(SheetVisible()){AttributesOpen=(AttributesOpen+1)%3;HeroPreview=-1;TreeHover=-1;}
  }
  
  /** PgUp previews the three symbols in order, even when the last is locked. */
-@@ -2334,20 +2400,20 @@ void ASurvivalCharacter::InspectHeroNode()
+@@ -2334,20 +2419,20 @@ void ASurvivalCharacter::InspectHeroNode()
  {
      if(!SheetVisible()) return;
      const int Active=HeroPreview<0?DzTree::Next(Inventory->HeroStats(),HeroSelection,AttributesOpen):HeroPreview;
 -    HeroPreview=(Active+1)%3;
-+    HeroPreview=(Active+1)%3;TreeHover=-1;
++    HeroPreview=(Active+1)%5;TreeHover=-1;
  }
  
  /** Wrap around at the beginning of the skill list. */
@@ -312,7 +565,7 @@ index dd05b0f..6b612ef 100644
      if(SheetVisible()) HeroSelection=(HeroSelection+1)%DzHero::Count;
  }
  
-@@ -2355,7 +2421,7 @@ void ASurvivalCharacter::NextDiscipline()
+@@ -2355,14 +2440,37 @@ void ASurvivalCharacter::NextDiscipline()
  void ASurvivalCharacter::TrainHero()
  {
      if(!SheetVisible() || !DzTree::Current(Inventory->HeroStats(),HeroSelection,AttributesOpen,HeroPreview)) return;
@@ -320,8 +573,14 @@ index dd05b0f..6b612ef 100644
 +    if(TreeHover<0) HeroPreview=-1;
      if(GetNetMode()!=NM_Standalone){
          const auto& P=Inventory->HeroStats();
-         ServerTrainHero(HeroSelection,AttributesOpen,AttributesOpen?P.Attributes[HeroSelection]:P.Talents[HeroSelection]);
-@@ -2366,3 +2432,25 @@ void ASurvivalCharacter::TrainHero()
+-        ServerTrainHero(HeroSelection,AttributesOpen,AttributesOpen?P.Attributes[HeroSelection]:P.Talents[HeroSelection]);
++        ServerTrainHero(HeroSelection+(AttributesOpen==2?4:0),AttributesOpen==1,DzTree::Grade(P,HeroSelection,AttributesOpen));
+         return;
+     }
+     if(!HasAuthority()) return;
+-    if(AttributesOpen) Inventory->Training.Invest(HeroSelection,Inventory->GetStory());
++    if(AttributesOpen==2) Inventory->Training.Explore(HeroSelection,Inventory->Training.Field[HeroSelection],Inventory->GetStory());
++    else if(AttributesOpen) Inventory->Training.Invest(HeroSelection,Inventory->GetStory());
      else if(DzHero::Discovered(HeroSelection,Inventory->GetStory()))
          Inventory->Training.Train(HeroSelection);
  }
@@ -333,10 +592,10 @@ index dd05b0f..6b612ef 100644
 +    if(!SheetVisible() || (!Click && TreeX==X && TreeY==Y))return;
 +    TreeX=X;TreeY=Y;
 +    TreeHover=DzTree::Hit({X,Y});
-+    const bool Node=TreeHover>=0 && TreeHover<12;
++    const bool Node=TreeHover>=0 && TreeHover<DzTree::PageButton;
 +    if(Node){
-+        HeroSelection=TreeHover/3;
-+        HeroPreview=TreeHover%3;
++        HeroSelection=TreeHover/5;
++        HeroPreview=TreeHover%5;
 +    }
 +    if(!Click)return;
 +    if(TreeHover==DzTree::PageButton){ToggleAttributes();return;}
@@ -348,13 +607,16 @@ index dd05b0f..6b612ef 100644
 +    TrainHero();
 +}
 diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.h b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.h
-index 4e4ed2b..ad0583c 100644
+index 4e4ed2b..509ee9f 100644
 --- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.h
 +++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.h
-@@ -247,6 +247,17 @@ private:
+@@ -246,7 +246,19 @@ private:
+     int32 HeroTestTick=0;
      /** Toggle between practice and the four permanent attribute branches. */
      void ToggleAttributes();
-     bool AttributesOpen=false;
+-    bool AttributesOpen=false;
++    int32 AttributesOpen=0;
++    float TravelCm=0.f;
 +    /** Map the viewport or a QA mouse sample into the tree's coordinate space. */
 +    void ReadTreePointer(bool Click);
 +    /** Update preview only after actual pointer movement, preserving keyboard focus. */
@@ -370,7 +632,7 @@ index 4e4ed2b..ad0583c 100644
      /** Cycle through practice, trained and locked nodes without spending a point. */
      void InspectHeroNode();
 diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalHUD.cpp b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalHUD.cpp
-index eed1dcb..e8fcf15 100644
+index eed1dcb..bed55df 100644
 --- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalHUD.cpp
 +++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalHUD.cpp
 @@ -920,7 +920,7 @@ bool ASurvivalHUD::DrawSkillAtlas(const ASurvivalCharacter& Player)
@@ -382,15 +644,351 @@ index eed1dcb..e8fcf15 100644
      DzTree::Render(B,Page);
      return true;
  }
+@@ -942,10 +942,8 @@ static FString Hint(const DzHero::Progress& P,int I,const SurvivalStory::Model&
+     if(Story.GetMode()!=SurvivalStory::Mode::Story) return TEXT("Rozwój dostępny w trybie fabularnym.");
+     if(!DzHero::Discovered(I,Story)) return I==DzHero::Craft?
+         TEXT("Wykonaj zadanie zbierackie mentora."):TEXT("Porozmawiaj z mentorem przy obozie.");
+-    if(P.Talents[I]==2) return TEXT("Oba stopnie talentu opanowane.");
+-    if(!P.Rank(I)) return TEXT("Pierwszy stopień wymaga rangi 1.");
+-    if(P.Talents[I] && (P.Rank(I)<3 || P.Level()<4)) return TEXT("Drugi stopień wymaga rangi 3 i poziomu 4.");
+-    if(!P.Free()) return P.Level()>=7?TEXT("Wydano wszystkie 6 punktów."):TEXT("Kolejny punkt po awansie.");
++    if(P.Talents[I]==5) return TEXT("Cała gałąź opanowana.");
++    if(!P.Eligible(I))return I==DzHero::Battle?TEXT("Kolejny punkt po awansie."):TEXT("Zdobądź więcej praktyki.");
+     return TEXT("END   Naucz się na stałe   /   1 punkt za +5 pkt proc.");
+ }
+ }
+@@ -968,11 +966,17 @@ void ASurvivalHUD::DrawHeroSheet(const ASurvivalCharacter& Player)
+     DrawRect(Gold,X,Y,750*S,2*S);
+     Label(Player.AttributesOpen?TEXT("BLIZNY OCALAŁEGO"):TEXT("KSIĘGA OCALAŁEGO"),28,21,Gold,1.55f);
+     Label(FString::Printf(TEXT("Poziom %d    /    Punkty %d"),P.Level(),Player.AttributesOpen?P.AttributePoints():P.Free()),464,24,Bone);
+-    const FString XP=P.Level()==7?FString::Printf(TEXT("%d PD   /   Najwyższy poziom"),P.Total()):
+-        FString::Printf(TEXT("%d / %d PD    ·    Następny poziom %d"),P.Total(),DzHero::LevelXP[P.Level()],P.Level()+1);
++    const FString XP=P.Level()==50?FString::Printf(TEXT("%d PD   /   Najwyższy poziom"),P.Total()):
++        FString::Printf(TEXT("%d / %d PD    ·    Następny poziom %d"),P.Total(),10*P.Level(),P.Level()+1);
+     Label(XP,28,58,Bone);
+     const auto Current=Player.Vitals->GetVitals();
+     Label(FString::Printf(TEXT("Zdrowie %.0f   Energia %.0f"),Current.Health,Current.Stamina),424,58,Ash,1.f);
++    if(Player.AttributesOpen==2){
++        const TCHAR* Wild[]={TEXT("Survival"),TEXT("Zbieractwo"),TEXT("Mobilność"),TEXT("Regeneracja")};
++        for(int I=0;I<4;++I) Label(FString::Printf(TEXT("%s   %d/5    Punkty  %d"),Wild[I],P.Field[I],P.Budget(I)),32,130+I*57,I==Selected?Gold:Bone);
++        Label(TEXT("END   Rozwiń     PgDn   Talenty"),30,501,Bone);
++        return;
++    }
+     if(Player.AttributesOpen){
+         DrawAttributeTree(Player,X,Y,S);
+         return;
+@@ -990,7 +994,7 @@ void ASurvivalHUD::DrawHeroSheet(const ASurvivalCharacter& Player)
+         Label(DzHeroPanel::Rows[I].Name,30,Top+8,Tint);
+         Label(Known?FString::Printf(TEXT("%d / 5"),R):FString(TEXT("—")),280,Top+8,Tint);
+         Label(R==5?FString(TEXT("150 MAX")):FString::Printf(TEXT("%d / %d"),P.Practice[I],DzHero::Threshold[R+1]),385,Top+8,Tint);
+-        Label(FString::Printf(TEXT("%d / 2"),P.Talents[I]),543,Top+8,Tint);
++        Label(FString::Printf(TEXT("%d / 5"),P.Talents[I]),543,Top+8,Tint);
+         Label(FString::Printf(TEXT("%d%%"),P.Bonus(I)),650,Top+8,Tint);
+     }
+     const auto& Row=DzHeroPanel::Rows[Selected];
+@@ -1004,7 +1008,7 @@ void ASurvivalHUD::DrawHeroSheet(const ASurvivalCharacter& Player)
+     else if(DzHero::Discovered(Selected,Story)) Label(Row.Gain,30,390,Ash);
+     else Label(TEXT("Najpierw potrzebujesz wiedzy."),30,390,Ash);
+     Label(DzHeroPanel::Hint(P,Selected,Story),30,427,Gold);
+-    Label(TEXT("Ranga +1 pkt proc.   •   6 punktów talentów na całą grę."),30,463,Ash,1.f);
++    Label(TEXT("Ranga +1 pkt proc.   •   Praktyka rozwija zawody."),30,463,Ash,1.f);
+     Label(TEXT("[  ]   Wybór     PgDn   Cechy     Insert   Zamknij"),30,501,Bone);
+ }
+ 
+@@ -1028,7 +1032,7 @@ static FString AttributeHint(const DzHero::Progress& P,int I,const SurvivalStory
+     if(!DzHero::Discovered(DzHero::Wood,Story)) return TEXT("W trybie fabularnym porozmawiaj z mentorem.");
+     if(!P.Required(I)) return TEXT("Mistrzostwo osiągnięte.");
+     if(P.Level()<P.Required(I)) return FString::Printf(TEXT("Kolejny stopień od poziomu %d."),P.Required(I));
+-    if(!P.AttributePoints()) return P.Level()==7?TEXT("Wszystkie punkty rozdane."):TEXT("Awans da ci kolejny punkt cechy.");
++    if(!P.AttributePoints()) return P.Level()==50?TEXT("Wszystkie punkty rozdane."):TEXT("Awans da ci kolejny punkt cechy.");
+     return TEXT("END   Wydaj 1 punkt na stałe.");
+ }
+ }
+@@ -1054,8 +1058,8 @@ void ASurvivalHUD::DrawAttributeTree(const ASurvivalCharacter& Player,float X,fl
+         if(I==Selected) DrawRect(FLinearColor(.15f,.065f,.035f),X+18*S,Y+Top*S,714*S,41*S);
+         Print(DzHeroPanel::Paths[I].Name,32,Top+8,I==Selected?Gold:Bone);
+         DrawRect(Ash,X+269*S,Y+(Top+20)*S,212*S,2*S);
+-        for(int J=0;J<3;++J){
+-            const float Left=X+(260+106*J)*S;
++        for(int J=0;J<5;++J){
++            const float Left=X+(260+53*J)*S;
+             DrawRect(J<Tier?Gold:Ash,Left,Y+(Top+10)*S,21*S,21*S);
+             if(J>=Tier) DrawRect(J==Tier && I==Selected?FLinearColor(.36f,.08f,.03f):FLinearColor(.025f,.02f,.017f),
+                 Left+3*S,Y+(Top+13)*S,15*S,15*S);
+@@ -1064,10 +1068,10 @@ void ASurvivalHUD::DrawAttributeTree(const ASurvivalCharacter& Player,float X,fl
+             FString::Printf(TEXT("%s%d%%"),I==DzHero::Endurance?TEXT("−"):TEXT("+"),4*Tier),592,Top+8,Bone);
+     }
+     const auto& Row=DzHeroPanel::Paths[Selected];
+-    Print(FString::Printf(TEXT("%s   •   %d/3"),Row.Title,P.Attributes[Selected]),30,323,Gold,1.32f);
++    Print(FString::Printf(TEXT("%s   •   %d/5"),Row.Title,P.Attributes[Selected]),30,323,Gold,1.32f);
+     Print(Row.Effect,30,356,Bone);
+     Print(TEXT("MISTRZOSTWO   /   III"),30,389,Ash,.95f);
+-    Print(Row.Master,30,411,P.Attributes[Selected]==3?Gold:Bone,1.f);
++    Print(Row.Master,30,411,P.Attributes[Selected]>=3?Gold:Bone,1.f);
+     Print(DzHeroPanel::AttributeHint(P,Selected,Player.Inventory->GetStory()),30,452,Gold);
+     Print(TEXT("[  ]   Wybór     PgDn   Talenty     Insert   Zamknij"),30,501,Bone);
+ }
+diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalHero.h b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalHero.h
+index 066f100..9b15b81 100644
+--- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalHero.h
++++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalHero.h
+@@ -7,7 +7,7 @@ enum Path : int { Wood, Ore, Craft, Battle, Count };
+ /** Four independent branches share a limited pool, separate from trade talents. */
+ enum Trait : int { Strength, Dexterity, Endurance, Intellect, TraitCount };
+ constexpr int Threshold[]={0,10,30,60,100,150};
+-constexpr int LevelXP[]={0,10,30,65,140,270,450};
++constexpr int LegacyXP[]={0,10,30,65,140,270,450};
+ constexpr int Limit=150;
+ 
+ /** Returns the highest reached threshold, including exact boundary values. */
+@@ -28,16 +28,52 @@ struct Progress {
+     int Practice[Count]{};
+     int Talents[Count]{};
+     int Attributes[TraitCount]{};
+-
+-    /** A mentor gives access to the first point. Old heroes retain all level points. */
+-    int AttributePoints() const {
+-        int Left=Level();
+-        for(int Value:Attributes) Left-=Value;
++    int Field[4]{};
++    int Experience=0;
++    /** Regular points serve combat, attributes and mobility. */
++    int Free() const {
++        int Left=Level()-Talents[Battle]-Field[2];
++        for(int V:Attributes) Left-=V;
+         return Left;
+     }
+-    /** The second and final tiers open at levels three and five. */
++    /** Each completed decade grants two passive choices. */
++    int Passive() const {return 2*(Level()/10)-Field[0]-Field[3];}
++    /** Gathering practice combines successful tree and deposit yields. */
++    int Gather() const {return Practice[Wood]+Practice[Ore];}
++    /** Return the budget of one wilderness branch. */
++    int Budget(int I) const {
++        if(I==1)return Reached(Gather(),Threshold)-Field[1];
++        return I==2?Free():Passive();
++    }
++    /** Spend exactly one wilderness point after the mentor lesson. */
++    bool Explore(int I,int Expected,const SurvivalStory::Model& Story){
++        if(I<0 || I>=4 || Expected!=Field[I] || Expected>=5 || Budget(I)<=0 || !Discovered(Wood,Story))return false;
++        ++Field[I];
++        return true;
++    }
++    /** Travel and combat share level progress up to level fifty. */
++    int Advance(int XP){
++        if(XP<=0)return 0;
++        const int Gain=XP>490-Experience?490-Experience:XP;
++        Experience+=Gain;
++        return Gain;
++    }
++    /** Only actual ground travel contributes whole hundred-metre blocks. */
++    int Travel(float& Distance,float Cm,const SurvivalStory::Model& Story){
++        if(!Discovered(Wood,Story) || !(Cm>0 && Cm<=1000))return 0;
++        Distance+=Cm;
++        if(Distance<10000)return 0;
++        Distance-=10000;
++        return Advance(1);
++    }
++    /** Ground speed improves by three percent per mobility node. */
++    float Speed() const {return 1.f+.03f*Field[2];}
++
++    /** Shared character budget. */
++    int AttributePoints() const {return Free();}
++    /** Each tier requires its corresponding character level. */
+     int Required(int Index) const {
+-        return Index>=0 && Index<TraitCount && Attributes[Index]<3?1+2*Attributes[Index]:0;
++        return Index>=0 && Index<TraitCount && Attributes[Index]<5?1+Attributes[Index]:0;
+     }
+     /** Accept one permanent investment only after the first lesson. */
+     bool Invest(int Index,const SurvivalStory::Model& Story){
+@@ -48,33 +84,26 @@ struct Progress {
+     /** Damage before armour. Wounded melee fighters and fresh archers gain separate mastery effects. */
+     float StrikePower(float Base,bool Arrow,float Health,float Energy) const {
+         const int Tier=Attributes[Arrow?Dexterity:Strength];
+-        const int Extra=Tier==3 && (Arrow?Energy>=70.f:Health<=35.f)?8:0;
++        const int Extra=Tier>=3 && (Arrow?Energy>=70.f:Health<=35.f)?8:0;
+         return Base*(1.f+(Tier*4+Extra)*.01f);
+     }
+     /** Endurance mastery slows injury from hunger or dehydration. */
+-    float Starvation() const {return Attributes[Endurance]==3?1.5f:2.f;}
++    float Starvation() const {return Attributes[Endurance]>=3?1.5f:2.f;}
+     /** Reward only completed actions. Cap units before multiplication to avoid overflow. */
+     int RewardFor(int I,int Units) const {
+         if(I<0 || I>=Count || Units<=0) return 0;
+         const int N=Units>Limit?Limit:Units;
+         if(I==Craft) return N*(2+Attributes[Intellect]);
+-        if(I==Ore) return Attributes[Intellect]==3?7:5;
+-        return I==Battle?10:N*2;
++        if(I==Ore) return Attributes[Intellect]>=3?7+Field[1]:5+Field[1];
++        return I==Battle?10:N*(2+Field[1]);
+     }
+ 
+-    /** Total XP is reconstructed from independent disciplines. */
+-    int Total() const {return Practice[0]+Practice[1]+Practice[2]+Practice[3];}
+-    /** Overall level grants choices only. */
+-    int Level() const {return 1+Reached(Total(),LevelXP);}
++    /** Character experience excludes trade practice. */
++    int Total() const {return Experience;}
++    /** Ten experience points per level. */
++    int Level() const {return 1+Total()/10;}
+     /** A discipline has five practice ranks. */
+     int Rank(int I) const {return I>=0 && I<Count?Reached(Practice[I],Threshold):0;}
+-    /** Six spendable points leave two upgrades for a different build. */
+-    int Free() const {
+-        int Points=Level()-1;
+-        if(Points>6) Points=6;
+-        for(int T:Talents) Points-=T;
+-        return Points;
+-    }
+     /** One actual bundle, finished craft unit or defeated opponent per event. */
+     int Earn(int I,int Units,const SurvivalStory::Model& Story){
+         if(!Discovered(I,Story) || Units<=0) return 0;
+@@ -82,12 +111,11 @@ struct Progress {
+         int Gain=Limit-Practice[I];
+         if(Gain>Reward) Gain=Reward;
+         Practice[I]+=Gain;
+-        return Gain;
++        return I==Battle?Advance(Reward):Gain;
+     }
+-    /** Tier two requires demonstrated expertise and overall level four. */
++    /** Professions consume their own ranks, combat consumes character points. */
+     bool Eligible(int I) const {
+-        return I>=0 && I<Count && Free()>0 && Talents[I]<2 &&
+-            (Talents[I]==0?Rank(I)>=1:Rank(I)>=3 && Level()>=4);
++        return I>=0 && I<Count && Talents[I]<5 && (I==Battle?Free()>0:Rank(I)>Talents[I]);
+     }
+     /** Reject a purchase without consuming its point. */
+     bool Train(int I){
+@@ -95,35 +123,48 @@ struct Progress {
+         ++Talents[I];
+         return true;
+     }
+-    /** Contribution in percentage points, capped at fifteen per stat. */
++    /** Contribution in percentage points, capped at thirty per stat. */
+     int Bonus(int I) const {return I>=0 && I<Count?Rank(I)+5*Talents[I]:0;}
+     /** Convert reductions to a duration multiplier, preserving exact depletion times. */
+-    float Period(int I) const {return 100.f/(100-Bonus(I));}
++    float Period(int I) const {return 100.f/(100-Bonus(I)-3*Field[0]);}
+     /** Base stamina rates stay unchanged for a fresh hero. */
+     float Stamina(bool Running) const {
+-        return Running?-14.f*(1.f-(Bonus(Craft)+4*Attributes[Endurance])*.01f):9.f*(1.f+Bonus(Battle)*.01f);
++        return Running?-14.f*(1.f-(Bonus(Craft)+4*Attributes[Endurance])*.01f):9.f*(1.f+(Bonus(Battle)+4*Field[3])*.01f);
+     }
+-    /** Validate bounded fields and reject impossible training combinations. */
++    /** Check every pool independently, including decoded LAN states. */
+     bool Valid() const {
+-        for(int I=0;I<Count;++I){
+-            if(Practice[I]<0 || Practice[I]>Limit || Talents[I]<0 || Talents[I]>2) return false;
+-            if(Talents[I] && Rank(I)<1) return false;
+-            if(Talents[I]==2 && Rank(I)<3) return false;
++        if(Experience<0 || Experience>490)return false;
++        for(int I=0;I<4;++I){
++            if(Practice[I]<0 || Practice[I]>Limit || Talents[I]<0 || Talents[I]>5)return false;
++            if(I!=Battle && Talents[I]>Rank(I))return false;
++            if(Attributes[I]<0 || Attributes[I]>5 || Field[I]<0 || Field[I]>5)return false;
+         }
+-        for(int Value:Attributes) if(Value<0 || Value>3 || (Value>0 && Level()<2*Value-1)) return false;
+-        if(Free()<0 || AttributePoints()<0) return false;
+-        for(int T:Talents) if(T==2 && Level()<4) return false;
+-        return true;
++        return Free()>=0 && Passive()>=0 && Budget(1)>=0;
++    }
++    /** Preserve old levels and cover any already spent combat points. */
++    void Migrate(){
++        int Old=1+Reached(Practice[0]+Practice[1]+Practice[2]+Practice[3],LegacyXP);
++        int Used=Talents[Battle];
++        for(int V:Attributes) Used+=V;
++        Experience=10*((Used>Old?Used:Old)-1);
+     }
+-    /** Append four attribute ranks to the eight v6 words using the existing checkpoint stream. */
+-    template<class Archive> void Transfer(Archive& Data,int Version=7){
++    /** Append character experience and four field ranks to v7. */
++    template<class Archive> void Transfer(Archive& Data,int Version=8){
+         for(int& Value:Practice) Data.Field(Value,0,Limit);
+-        for(int& Value:Talents) Data.Field(Value,0,2);
++        for(int& Value:Talents) Data.Field(Value,0,Version>=8?5:2);
+         for(int& Value:Attributes){
+-            if(Version>=7) Data.Field(Value,0,3);
++            if(Version>=7) Data.Field(Value,0,Version>=8?5:3);
+             else Value=0;
+         }
+-        if(!Valid()) Data.Good=false;
++        if(!Data.Good)return;
++        if(Version>=8){
++            Data.Field(Experience,0,490);
++            for(int& Value:Field)Data.Field(Value,0,5);
++        }else{
++            for(int& Value:Field)Value=0;
++            Migrate();
++        }
++        if(!Data.Good || !Valid()) Data.Good=false;
+     }
+ };
+ }
+diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalInventoryComponent.cpp b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalInventoryComponent.cpp
+index 27c891b..28c5f7b 100644
+--- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalInventoryComponent.cpp
++++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalInventoryComponent.cpp
+@@ -277,7 +277,7 @@ void USurvivalInventoryComponent::PracticeHero(int Discipline,int Units)
+     const int Before=Training.Level();
+     const int Gain=Training.Earn(Discipline,Units,Story);
+     if(!Gain || !GetWorld()) return;
+-    TrainingMessage=Before!=Training.Level()?FString::Printf(TEXT("Awans na poziom %d   +1 cecha i +1 talent   [Insert]"),Training.Level()):
+-        FString::Printf(TEXT("+%d PD    [Insert] Rozwój"),Gain);
++    TrainingMessage=Before!=Training.Level()?FString::Printf(TEXT("Awans na poziom %d   +1 punkt postaci   [Insert]"),Training.Level()):
++        FString::Printf(Discipline==DzHero::Battle?TEXT("+%d PD postaci   [Insert]"):TEXT("+%d praktyki   [Insert]"),Gain);
+     TrainingUntil=GetWorld()->GetTimeSeconds()+3.;
+ }
+diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalLanProfile.h b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalLanProfile.h
+index 633c227..ca21be6 100644
+--- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalLanProfile.h
++++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalLanProfile.h
+@@ -3,14 +3,14 @@
+ 
+ /** Same bounded player payload on disk and on the owner-only connection. */
+ namespace DzLan {
+-constexpr int Format=1;
++constexpr int Format=2;
+ constexpr int MaxWords=4096;
+ /** Transfer only personal progress, never world objects or a second player's state. */
+ inline bool Transfer(DzWorld::Stream& S,DzWorld::Snapshot& State){
+     int Version=Format;
+-    S.Field(Version,Format,Format);
++    S.Field(Version,1,Format);
+     DzWorld::Codec::Player(S,State.Pack,State.Gear,State.Story,State.Look);
+-    State.Hero.Transfer(S);
++    State.Hero.Transfer(S,Version==1?7:8);
+     return S.Good && State.Story.GetMode()==SurvivalStory::Mode::Story &&
+         S.Words.size()<=MaxWords && (!S.Reading || S.Offset==S.Words.size());
+ }
+@@ -27,6 +27,7 @@ inline bool Decode(const std::vector<int>& Words,DzWorld::Snapshot& Out){
+ }
+ /** Only the server spends points. Expected rank makes retries idempotent. */
+ inline bool Spend(DzHero::Progress& P,const SurvivalStory::Model& Story,int Row,bool Attribute,int Expected){
++    if(!Attribute && Row>=4 && Row<8)return P.Explore(Row-4,Expected,Story);
+     if(Row<0 || Row>=DzHero::Count || !DzHero::Discovered(Attribute?int(DzHero::Wood):Row,Story)) return false;
+     if(Attribute) return Expected==P.Attributes[Row] && P.Invest(Row,Story);
+     return Expected==P.Talents[Row] && P.Train(Row);
 diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalNetwork.cpp b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalNetwork.cpp
-index 2cec873..8a8913d 100644
+index 2cec873..eb646d3 100644
 --- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalNetwork.cpp
 +++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalNetwork.cpp
-@@ -238,15 +238,19 @@ void ASurvivalCharacter::CheckLanHero()
+@@ -230,6 +230,8 @@ void ASurvivalCharacter::CheckLanHero()
+         LanChecked=true;
+         if(!Reload && HeroGeneration==1 && !Inventory->Training.Total()){
+             Inventory->TalkToMentor();
++            Inventory->PracticeHero(DzHero::Battle);
++            if(!Host) Inventory->PracticeHero(DzHero::Battle);
+             if(Host) Inventory->PracticeHero(DzHero::Wood,6);
+             else for(int I=0;I<6;++I) Inventory->PracticeHero(DzHero::Ore);
+             FlushLanHero();
+@@ -237,25 +239,31 @@ void ASurvivalCharacter::CheckLanHero()
+     }
      if(!IsLocallyControlled()) return;
      const auto& P=Inventory->Training;
-     if(P.Total()!=XP || P.Practice[Row]!=XP || P.Level()!=(Host?2:3)) return;
+-    if(P.Total()!=XP || P.Practice[Row]!=XP || P.Level()!=(Host?2:3)) return;
 -    HeroSheetOpen=true;
++    if(P.Total()!=(Host?10:20) || P.Practice[Row]!=XP || P.Level()!=(Host?2:3)) return;
 +    if(!HeroSheetOpen) ToggleHeroSheet();
      HeroSelection=Row;
      if(!Reload && !LanSent){
@@ -401,43 +999,80 @@ index 2cec873..8a8913d 100644
 -        AttributesOpen=true;
 -        TrainHero();
 -        AttributesOpen=false;
-+        SampleTreeMouse(Host?188.f:389.f,Host?502.f:426.f);
++        SampleTreeMouse(Host?133.f:363.f,679.f);
 +        InventoryClick();
 +        InventoryClick();
 +        ToggleAttributes();
-+        SampleTreeMouse(Host?274.f:449.f,Host?624.f:562.f);
++        SampleTreeMouse(Host?133.f:363.f,679.f);
 +        InventoryClick();
 +        ToggleAttributes();
      }
      if(P.Talents[Row]!=1 || P.Attributes[Row]!=1 || !SheetVisible()) return;
      if(LanCaptureTime==0.){
-@@ -256,6 +260,8 @@ void ASurvivalCharacter::CheckLanHero()
+         LanCaptureTime=GetWorld()->GetTimeSeconds()+1.;
+-        UE_LOG(LogTemp,Display,TEXT("DZLAN PASS host=%d reload=%d xp=%d level=%d talent=1 attribute=1"),int(Host),int(Reload),XP,P.Level());
++        UE_LOG(LogTemp,Display,TEXT("DZLAN PASS host=%d reload=%d xp=%d level=%d talent=1 attribute=1"),int(Host),int(Reload),P.Total(),P.Level());
+     }
      if(Host && GetWorld()->GetTimeSeconds()>=LanCaptureTime && LanCaptureTime>0.){
          const FString Name=Reload?TEXT("Cechy.png"):TEXT("Umiejetnosci.png");
          AttributesOpen=Reload;
-+        if(Reload)SampleTreeMouse(477,577);
-+        else SampleTreeMouse(204,514);
++        if(Reload)SampleTreeMouse(148,583);
++        else SampleTreeMouse(148,686);
          FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/Name,false,false);
          LanCaptureTime=-1.;
      }
 diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalTreeChoice.h b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalTreeChoice.h
-index 1ae8d84..3a75b05 100644
+index 1ae8d84..8da7561 100644
 --- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalTreeChoice.h
 +++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalTreeChoice.h
-@@ -23,4 +23,37 @@ inline bool Available(const DzHero::Progress& P,int I,bool Traits,const Survival
+@@ -3,24 +3,60 @@
+ 
+ /** Projection shared by the purchase guard, inspection controls and HUD. */
+ namespace DzTree {
+-/** Slot zero on the skills page is practice, followed by two purchased talents. */
+-inline int Next(const DzHero::Progress& P,int I,bool Traits){
+-    const int N=Traits?P.Attributes[I]:P.Talents[I]+1;
+-    return N>2?2:N;
++/** Return the number of purchased nodes in the selected chapter. */
++inline int Grade(const DzHero::Progress& P,int I,int PageIndex){
++    return PageIndex==2?P.Field[I]:(PageIndex?P.Attributes[I]:P.Talents[I]);
++}
++/** Clamp a finished branch to its last icon. */
++inline int Next(const DzHero::Progress& P,int I,int Traits){
++    const int N=Grade(P,I,Traits);
++    return N>4?4:N;
+ }
+ /** Inspecting another tier cannot accidentally purchase the currently offered tier. */
+-inline bool Current(const DzHero::Progress& P,int I,bool Traits,int Preview){
++inline bool Current(const DzHero::Progress& P,int I,int Traits,int Preview){
+     return Preview<0 || Preview==Next(P,I,Traits);
+ }
+-/** Three positions per branch with an explicit practice node for each trade. */
+-inline int Owned(const DzHero::Progress& P,int I,bool Traits,const SurvivalStory::Model& Story){
+-    if(Traits) return P.Attributes[I];
+-    return DzHero::Discovered(I,Story)?1+P.Talents[I]:0;
++/** Keep learned nodes visible after a reload. */
++inline int Owned(const DzHero::Progress& P,int I,int Traits,const SurvivalStory::Model&){
++    return Grade(P,I,Traits);
+ }
+-/** Show only actions authorized by both knowledge and the available point budget. */
+-inline bool Available(const DzHero::Progress& P,int I,bool Traits,const SurvivalStory::Model& Story){
++/** Mirror server gates for hover and purchase. */
++inline bool Available(const DzHero::Progress& P,int I,int Traits,const SurvivalStory::Model& Story){
+     if(!DzHero::Discovered(Traits?int(DzHero::Wood):I,Story)) return false;
++    if(Traits==2)return P.Field[I]<5 && P.Budget(I)>0;
      if(!Traits) return P.Eligible(I);
      return P.AttributePoints()>0 && P.Required(I)>0 && P.Level()>=P.Required(I);
  }
 +struct Point {float X,Y;};
-+constexpr Point Nodes[4][3]={
-+    {{274,624},{188,502},{145,359}},
-+    {{449,562},{389,426},{375,275}},
-+    {{651,562},{711,426},{725,275}},
-+    {{826,624},{912,502},{955,359}}
++constexpr Point Nodes[4][5]={
++    {{133,679},{133,575},{133,471},{133,367},{133,263}},
++    {{363,679},{363,575},{363,471},{363,367},{363,263}},
++    {{737,679},{737,575},{737,471},{737,367},{737,263}},
++    {{967,679},{967,575},{967,471},{967,367},{967,263}}
 +};
-+
-+/** Non-negative targets 0..11 always refer to a specific branch and step. */
-+enum PointerTarget : int { Outside=-1, PageButton=12, CloseButton=13, SpendButton=14 };
++/** Targets zero through nineteen identify individual upgrades. */
++enum PointerTarget : int { Outside=-1, PageButton=20, CloseButton=21, SpendButton=22 };
 +/** Invert exactly the HUD's letterboxed 1600x900 transform. */
 +inline Point ToBoard(float X,float Y,int Width,int Height){
 +    if(Width<=0 || Height<=0 || X<0 || Y<0 || X>=Width || Y>=Height)return {-1,-1};
@@ -451,22 +1086,22 @@ index 1ae8d84..3a75b05 100644
 +        if(At.X>=851 && At.X<1064)return CloseButton;
 +    }
 +    if(At.X>=1108 && At.X<1522 && At.Y>=705 && At.Y<758)return SpendButton;
-+    for(int I=0;I<4;I++)for(int J=0;J<3;J++){
++    for(int I=0;I<4;I++)for(int J=0;J<5;J++){
 +        const float Dx=At.X-Nodes[I][J].X,Dy=At.Y-Nodes[I][J].Y;
-+        if(Dx*Dx+Dy*Dy<=46.f*46.f)return I*3+J;
++        if(Dx*Dx+Dy*Dy<=46.f*46.f)return I*5+J;
 +    }
 +    return Outside;
 +}
 +/** Click the offered step only. A second press on the old socket cannot buy the next one. */
-+inline bool CanClick(const DzHero::Progress& P,const SurvivalStory::Model& Story,int Row,bool Traits,int Preview){
++inline bool CanClick(const DzHero::Progress& P,const SurvivalStory::Model& Story,int Row,int Traits,int Preview){
 +    return Row>=0 && Row<4 && Current(P,Row,Traits,Preview) && Available(P,Row,Traits,Story);
 +}
  }
 diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalTreeView.h b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalTreeView.h
-index eeb09be..b3371b8 100644
+index eeb09be..4c239b4 100644
 --- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalTreeView.h
 +++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalTreeView.h
-@@ -3,13 +3,6 @@
+@@ -3,37 +3,36 @@
  
  /** Layout in virtual 1600 by 900 coordinates. All text is live and draws from the same model as End. */
  namespace DzTree {
@@ -477,36 +1112,168 @@ index eeb09be..b3371b8 100644
 -    {{651,562},{711,426},{725,275}},
 -    {{826,624},{912,502},{955,359}}
 -};
- struct Lore {const TCHAR* Name; const TCHAR* NodesText[3]; const TCHAR* First; const TCHAR* Second;};
+-struct Lore {const TCHAR* Name; const TCHAR* NodesText[3]; const TCHAR* First; const TCHAR* Second;};
++struct Lore {const TCHAR* Name; const TCHAR* NodesText[5]; const TCHAR* First; const TCHAR* Second;};
  static const Lore Book[]={
-     {TEXT("Drwalstwo"),{TEXT("Ślad siekiery"),TEXT("Kora i popiół"),TEXT("Ogień pod korą")},TEXT("Gdy ogień przygasa, nawet kora"),TEXT("może dać siłę do marszu.")},
-@@ -28,6 +21,8 @@ struct Page {
+-    {TEXT("Drwalstwo"),{TEXT("Ślad siekiery"),TEXT("Kora i popiół"),TEXT("Ogień pod korą")},TEXT("Gdy ogień przygasa, nawet kora"),TEXT("może dać siłę do marszu.")},
+-    {TEXT("Górnictwo"),{TEXT("Pęknięcie skały"),TEXT("Chłód żyły"),TEXT("Serce lodowca")},TEXT("Pod warstwą czarnej skały"),TEXT("kryje się wilgoć dawnych zim.")},
+-    {TEXT("Rzemiosło"),{TEXT("Pierwsze żelazo"),TEXT("Oszczędny ruch"),TEXT("Rytm kowadła")},TEXT("Młot uczy, kiedy oszczędzić siły."),TEXT("Ta lekcja przydaje się w ucieczce.")},
+-    {TEXT("Walka"),{TEXT("Straż przy ogniu"),TEXT("Oddech ocalałego"),TEXT("Pośród poległych")},TEXT("Kiedy cichną ostrza, pierwszy"),TEXT("oddech należy do żywych.")},
+-    {TEXT("Siła"),{TEXT("Ciężar ostrza"),TEXT("Żelazny chwyt"),TEXT("Ostatni cios")},TEXT("Krew na rękojeści przypomina,"),TEXT("że kolejny cios może być ostatni.")},
+-    {TEXT("Zręczność"),{TEXT("Cięciwa"),TEXT("Lot kruka"),TEXT("Cisza przed świtem")},TEXT("Gdy las milknie, nie wypuszczaj"),TEXT("strzały na ostatnim oddechu.")},
+-    {TEXT("Wytrzymałość"),{TEXT("Upór serca"),TEXT("Głęboki oddech"),TEXT("Głód nie ma twarzy")},TEXT("Pusty bukłak nie zwalnia cię"),TEXT("z nocnej warty.")},
+-    {TEXT("Inteligencja"),{TEXT("Stary zapis"),TEXT("Próba ognia"),TEXT("Wiedza z popiołów")},TEXT("Z lektury cudzych błędów"),TEXT("rodzi się twoja przewaga.")}
++    {TEXT("Drwalstwo"),{TEXT("Ślad siekiery"),TEXT("Kora i popiół"),TEXT("Ogień pod korą"),TEXT("Żywica"),TEXT("Czarny dąb")},TEXT("Gdy ogień przygasa, nawet kora"),TEXT("może dać siłę do marszu.")},
++    {TEXT("Górnictwo"),{TEXT("Pęknięcie skały"),TEXT("Chłód żyły"),TEXT("Serce lodowca"),TEXT("Głos głębin"),TEXT("Kamienna krew")},TEXT("Pod warstwą czarnej skały"),TEXT("kryje się wilgoć dawnych zim.")},
++    {TEXT("Rzemiosło"),{TEXT("Pierwsze żelazo"),TEXT("Oszczędny ruch"),TEXT("Rytm kowadła"),TEXT("Hartowanie"),TEXT("Mistrz kuźni")},TEXT("Młot uczy, kiedy oszczędzić siły."),TEXT("Ta lekcja przydaje się w ucieczce.")},
++    {TEXT("Walka"),{TEXT("Straż przy ogniu"),TEXT("Oddech ocalałego"),TEXT("Pośród poległych"),TEXT("Krwawy trop"),TEXT("Ostatnia warta")},TEXT("Kiedy cichną ostrza, pierwszy"),TEXT("oddech należy do żywych.")},
++    {TEXT("Siła"),{TEXT("Ciężar ostrza"),TEXT("Żelazny chwyt"),TEXT("Ostatni cios"),TEXT("Gniew"),TEXT("Łamacz kości")},TEXT("Krew na rękojeści przypomina,"),TEXT("że kolejny cios może być ostatni.")},
++    {TEXT("Zręczność"),{TEXT("Cięciwa"),TEXT("Lot kruka"),TEXT("Cisza przed świtem"),TEXT("Oko nocy"),TEXT("Biały kruk")},TEXT("Gdy las milknie, nie wypuszczaj"),TEXT("strzały na ostatnim oddechu.")},
++    {TEXT("Wytrzymałość"),{TEXT("Upór serca"),TEXT("Głęboki oddech"),TEXT("Głód nie ma twarzy"),TEXT("Stalowe płuca"),TEXT("Nieugięty")},TEXT("Pusty bukłak nie zwalnia cię"),TEXT("z nocnej warty.")},
++    {TEXT("Inteligencja"),{TEXT("Stary zapis"),TEXT("Próba ognia"),TEXT("Wiedza z popiołów"),TEXT("Znaki krwi"),TEXT("Pamięć ruin")},TEXT("Z lektury cudzych błędów"),TEXT("rodzi się twoja przewaga.")},
++    {TEXT("Survival"),{TEXT("Suchy prowiant"),TEXT("Łyk rosy"),TEXT("Długi post"),TEXT("Zimowy sen"),TEXT("Ostatnia racja")},TEXT("Kiedy puszcza milczy, oszczędzaj"),TEXT("każdy łyk i każdy kęs.")},
++    {TEXT("Zbieractwo"),{TEXT("Ślady w mchu"),TEXT("Czarna kora"),TEXT("Pył rud"),TEXT("Słuch ziemi"),TEXT("Dary pustkowia")},TEXT("Martwy pień i pęknięta skała"),TEXT("zdradzają, gdzie szukać dalej.")},
++    {TEXT("Mobilność"),{TEXT("Lekki krok"),TEXT("Wilczy trucht"),TEXT("Między cierniami"),TEXT("Pogoń cienia"),TEXT("Wiatr północy")},TEXT("Słyszysz za sobą drugi oddech."),TEXT("Do ognia jeszcze daleko.")},
++    {TEXT("Regeneracja"),{TEXT("Puls"),TEXT("Powrót tchu"),TEXT("Spokój krwi"),TEXT("Drugi oddech"),TEXT("Serce wilka")},TEXT("Pomiędzy uderzeniami serca"),TEXT("jest czas na jeszcze jeden ruch.")}
+ };
+ /** The selection and its progression requirements calculated once per frame. */
+ struct Page {
+     const DzHero::Progress& P;
+     const SurvivalStory::Model& Story;
      int I;
-     bool Traits;
+-    bool Traits;
++    int Traits;
      int Preview;
 +    Point Mouse{-1,-1};
 +    int Hover=Outside;
      /** Resolve the default selection to the next tier or the final owned tier. */
      int Focus() const {return Preview<0?Next(P,I,Traits):Preview;}
      /** Get the chapter offset in the illustrated book. */
-@@ -42,7 +37,7 @@ struct Page {
+-    int Entry(int Row) const {return Row+(Traits?4:0);}
++    int Entry(int Row) const {return Row+Traits*4;}
+     /** Return the displayed number of unspent points. */
+-    int Points() const {return Traits?P.AttributePoints():P.Free();}
++    int Points() const {return Traits==2?P.Budget(I):(!Traits && I<3?P.Rank(I)-P.Talents[I]:P.Free());}
+     /** Use the real gate, not the mere availability of a point. */
+     bool Ready() const {return Available(P,I,Traits,Story) && Focus()==Next(P,I,Traits);}
+     /** Describe the next step for the selected symbol. */
+@@ -42,22 +41,27 @@ struct Page {
              return !Traits && I==DzHero::Craft?TEXT("Zbierz 6 drewna i 6 kory dla mentora."):TEXT("Porozmawiaj z mentorem.");
          if(Focus()<Owned(P,I,Traits,Story)) return TEXT("Ten węzeł już znasz.");
          if(Focus()>Next(P,I,Traits))return TEXT("Najpierw poznaj poprzedni węzeł.");
 -        if(Ready())return TEXT("END    •    Wydaj 1 punkt na stałe");
+-        if(Traits && P.Level()<P.Required(I))return FString::Printf(TEXT("Wymagany poziom %d."),P.Required(I));
+-        if(!Traits && Focus()==1 && P.Rank(I)<1)return TEXT("Zdobądź rangę 1 w tej dziedzinie.");
+-        if(!Traits && Focus()==2 && (P.Rank(I)<3 || P.Level()<4))return TEXT("Potrzebujesz rangi 3 i poziomu 4.");
+-        return P.Level()==7?TEXT("Brak wolnych punktów."):TEXT("Kolejny punkt po awansie.");
 +        if(Ready())return TEXT("LPM    •    Wydaj 1 punkt na stałe");
-         if(Traits && P.Level()<P.Required(I))return FString::Printf(TEXT("Wymagany poziom %d."),P.Required(I));
-         if(!Traits && Focus()==1 && P.Rank(I)<1)return TEXT("Zdobądź rangę 1 w tej dziedzinie.");
-         if(!Traits && Focus()==2 && (P.Rank(I)<3 || P.Level()<4))return TEXT("Potrzebujesz rangi 3 i poziomu 4.");
-@@ -130,12 +125,23 @@ template<class Brush> void Branch(Brush& B,const Page& V,int I){
++        if(Entry(I)==8 || Entry(I)==11)return TEXT("+2 pasywne co 10 poziomów.");
++        if(Entry(I)<3 || Entry(I)==9)return TEXT("Zdobądź więcej praktyki.");
++        return TEXT("Kolejny punkt po awansie.");
+     }
+     /** Show the selected tier's cumulative bonus with no stacking of previous tiers. */
+     FString Effect() const {
+         const int Tier=Focus()+1;
++        if(Traits==2){
++            if(I==0)return FString::Printf(TEXT("Głód i pragnienie −%d%%"),3*Tier);
++            if(I==1)return FString::Printf(TEXT("+%d praktyki za kłodę lub złoże"),Tier);
++            if(I==2)return FString::Printf(TEXT("Chód i sprint +%d%%"),3*Tier);
++            return FString::Printf(TEXT("Regeneracja energii +%d%%"),4*Tier);
++        }
+         if(Traits){
+             if(I==0)return FString::Printf(TEXT("+%d%% obrażeń w zwarciu"),4*Tier);
+             if(I==1)return FString::Printf(TEXT("+%d%% obrażeń pocisków"),4*Tier);
+             if(I==2)return FString::Printf(TEXT("Koszt sprintu mniejszy o %d%%"),4*Tier);
+             return FString::Printf(TEXT("+%d PD za wytworzenie przedmiotu"),Tier);
+         }
+-        const int Value=P.Rank(I)+5*Focus();
++        const int Value=P.Rank(I)+5*Tier;
+         if(I==0)return FString::Printf(TEXT("Głód narasta o %d%% wolniej"),Value);
+         if(I==1)return FString::Printf(TEXT("Utrata wody mniejsza o %d%%"),Value);
+         if(I==2)return FString::Printf(TEXT("Koszt sprintu mniejszy o %d%%"),Value);
+@@ -65,9 +69,14 @@ struct Page {
+     }
+     /** Mastery can have a conditional effect beyond its permanent bonus. */
+     FString Detail() const {
++        if(Traits==2){
++            if(I==1)return TEXT("Odbieraj drewno i urobek.");
++            if(I==2)return TEXT("100 m marszu lub biegu daje 1 PD.");
++            return TEXT("2 punkty pasywne co 10 poziomów.");
++        }
+         if(Traits){
+             if(Focus()<2)return TEXT("Premia rośnie wraz ze stopniem.");
+-            const TCHAR* Master[]={TEXT("Do 35 pkt zdrowia łącznie +20%."),TEXT("Od 70 pkt energii łącznie +20%."),TEXT("Głód i susza zabierają 1,5 PŻ/s."),TEXT("Złoże daje 7 PD zamiast 5.")};
++            const TCHAR* Master[]={TEXT("Do 35 pkt zdrowia dodatkowo +8%."),TEXT("Od 70 pkt energii dodatkowo +8%."),TEXT("Głód i susza zabierają 1,5 PŻ/s."),TEXT("Złoże daje +2 praktyki.")};
+             return Master[I];
+         }
+         const TCHAR* Action[]={TEXT("kłodę"),TEXT("urobek"),TEXT("wykonanie przedmiotu"),TEXT("pokonanego wroga")};
+@@ -80,16 +89,16 @@ static const FLinearColor Gold(.94f,.62f,.255f),Bone(.95f,.89f,.73f),Dim(.52f,.6
+ /** Draw the chapter heading, XP and the two independent point budgets. */
+ template<class Brush> void Top(Brush& B,const Page& V){
+     B.Icon(20,84,66,79,Gold);
+-    B.Text(V.Traits?TEXT("Blizny Ocalałego"):TEXT("Księga Ocalałego"),137,34,40,Bone,1,0,490);
+-    B.Text(V.Traits?TEXT("CECHY    /    II"):TEXT("UMIEJĘTNOŚCI    /    I"),140,86,15,Gold);
+-    B.Text(FString::Printf(TEXT("Poziom %d"),V.P.Level()),730,V.P.Level()==7?48:30,27,Bone,1);
+-    if(V.P.Level()<7){
+-        const int End=DzHero::LevelXP[V.P.Level()];
++    B.Text(V.Traits==2?TEXT("Szlaki Dziczy"):V.Traits?TEXT("Blizny Ocalałego"):TEXT("Księga Ocalałego"),137,34,40,Bone,1,0,490);
++    B.Text(V.Traits==2?TEXT("SURVIVAL    /    III"):V.Traits?TEXT("CECHY    /    II"):TEXT("UMIEJĘTNOŚCI    /    I"),140,86,15,Gold);
++    B.Text(FString::Printf(TEXT("Poziom %d"),V.P.Level()),730,V.P.Level()==50?48:30,27,Bone,1);
++    if(V.P.Level()<50){
++        const int End=V.P.Level()*10;
+         B.Text(FString::Printf(TEXT("%d / %d PD"),V.P.Total(),End),1020,40,17,Dim,0,2);
+         B.Bar(730,82,290,5,Wire);
+         B.Bar(730,82,290.f*V.P.Total()/End,5,Gold);
+     }
+-    B.Text(V.Traits?TEXT("PUNKTY CECH"):TEXT("PUNKTY TALENTÓW"),1451,40,17,Gold,0,2);
++    B.Text(V.Entry(V.I)<3 || V.Entry(V.I)==9?TEXT("PRAKTYKA"):V.Entry(V.I)==8 || V.Entry(V.I)==11?TEXT("PASYWNE"):TEXT("PUNKTY POSTACI"),1451,40,17,Gold,0,2);
+     B.Text(TEXT("do wydania"),1451,67,18,Dim,0,2);
+     B.Icon(27,1510,65,78,Bone);
+     B.Text(FString::Printf(TEXT("%d"),V.Points()),1510,45,32,Bone,1,1);
+@@ -99,7 +108,7 @@ template<class Brush> void Top(Brush& B,const Page& V){
+ template<class Brush> void Links(Brush& B,const Page& V,int I){
+     Point A={550,727};
+     const int Has=Owned(V.P,I,V.Traits,V.Story);
+-    for(int J=0;J<3;J++){
++    for(int J=0;J<5;J++){
+         const Point D=Nodes[I][J];
+         const float Mid=(A.Y+D.Y)*.5f;
+         const FLinearColor Tint=J<Has?Gold:(J==Has && Available(V.P,I,V.Traits,V.Story)?Patina:Wire);
+@@ -115,27 +124,43 @@ template<class Brush> void Links(Brush& B,const Page& V,int I){
+     }
+ }
+ 
++/** Map five tiers to engraved symbols in the existing atlas. */
++inline int Glyph(int Entry,int J){
++    constexpr int Wild[4][5]={{2,4,0,5,20},{1,0,3,4,21},{15,16,17,9,10},{18,19,20,11,14}};
++    return Entry>=8?Wild[Entry-8][J]:Entry*3+J%3;
++}
+ /** Highlight the inspected node independently of purchase state. */
+ template<class Brush> void Branch(Brush& B,const Page& V,int I){
+     const int Has=Owned(V.P,I,V.Traits,V.Story);
+     const bool Chosen=V.I==I;
+     const int Entry=V.Entry(I);
+-    const Point Tip=Nodes[I][2];
+-    B.Text(Book[Entry].Name,Tip.X,Tip.Y-125,25,Chosen?Gold:Bone,1,1,230);
+-    const auto Caption=V.Traits?FString::Printf(TEXT("Stopień %d / 3"),Has):FString::Printf(TEXT("Ranga %d / 5"),V.P.Rank(I));
+-    B.Text(Caption,Tip.X,Tip.Y-92,16,Chosen?Gold:Dim,0,1);
+-    for(int J=0;J<3;J++){
++    const Point Tip=Nodes[I][4];
++    B.Text(Book[Entry].Name,Tip.X,Tip.Y-116,25,Chosen?Gold:Bone,1,1,230);
++    const auto Caption=FString::Printf(TEXT("Stopień %d / 5"),Has);
++    B.Text(Caption,Tip.X,Tip.Y-82,16,Chosen?Gold:Dim,0,1);
++    for(int J=0;J<5;J++){
+         const Point D=Nodes[I][J];
+         const bool Focus=Chosen && V.Focus()==J;
          const int State=J<Has?1:(J==Has && Available(V.P,I,V.Traits,V.Story)?2:0);
          const auto Tint=State==1?Gold:(State==2?Patina:(Focus?Bone:Dim));
-         const float Size=Focus?114.f:91.f;
-+        const bool Over=V.Hover==3*I+J;
+-        const float Size=Focus?114.f:91.f;
++        const float Size=Focus?90.f:76.f;
++        const bool Over=V.Hover==5*I+J;
 +        if(Over){
 +            const auto Accent=State==2?Patina:Gold;
 +            B.Icon(28,D.X,D.Y,229,Accent);
-+            B.Icon(29,D.X,D.Y,143,Accent);
++            B.Icon(29,D.X,D.Y,108,Accent);
 +            for(int Side:{-1,1}){
 +                const float X=D.X+Side*75;
 +                B.Line(X+Side*9,D.Y-7,X,D.Y,Accent,3);
@@ -516,16 +1283,47 @@ index eeb09be..b3371b8 100644
          if(Focus){
              B.Icon(28,D.X,D.Y,190,FLinearColor(.9f,.46f,.11f,.66f));
 -            B.Icon(29,D.X,D.Y,132,Gold);
-+            B.Icon(29,D.X,D.Y,132,Over?Bone:Gold);
++            B.Icon(29,D.X,D.Y,108,Over?Bone:Gold);
          }
          B.Icon(24+State,D.X,D.Y,Size,FLinearColor::White);
 -        B.Icon(Entry*3+J,D.X,D.Y,Size*1.17f,Tint);
-+        B.Icon(Entry*3+J,D.X,D.Y,Size*1.17f,Over?Bone:Tint);
++        B.Icon(Glyph(Entry,J),D.X,D.Y,Size*1.17f,Over?Bone:Tint);
          if(State==1)B.Icon(23,D.X+30,D.Y+30,33,Gold);
      }
  }
-@@ -171,9 +177,46 @@ template<class Brush> void Detail(Brush& B,const Page& V){
-         B.Text(FString::Printf(TEXT("Od poziomu %d"),1+2*J),1514,641,19,Gold,0,2);
+@@ -149,31 +174,67 @@ template<class Brush> void Detail(Brush& B,const Page& V){
+     B.Text(Data.Name,1315,172,21,Gold,1,1);
+     B.Icon(28,1315,268,203,FLinearColor(.82f,.49f,.12f,.38f));
+     B.Icon(27,1315,268,129,FLinearColor::White);
+-    B.Icon(Entry*3+J,1315,268,155,Bone);
++    B.Icon(Glyph(Entry,J),1315,268,155,Bone);
+     B.Text(Data.NodesText[J],1315,342,32,Bone,1,1,407);
+     B.Text(J<Has?TEXT("POZNANE"):(V.Ready()?TEXT("DOSTĘPNE"):TEXT("ZABLOKOWANE")),1315,388,15,Tint,0,1);
+     B.Text(Data.First,1315,427,20,Dim,1,1,415);
+     B.Text(Data.Second,1315,454,20,Dim,1,1,415);
+     B.Bar(1120,501,390,1,Wire);
+-    B.Text(V.Traits?FString::Printf(TEXT("STOPIEŃ %d   /   3"),J+1):
+-        (J?FString::Printf(TEXT("TALENT %d   /   2"),J):FString(TEXT("PRAKTYKA"))),1115,522,16,Gold);
++    B.Text(FString::Printf(TEXT("STOPIEŃ %d   /   5"),J+1),1115,522,16,Gold);
+     if(J>=Has) B.Text(TEXT("PO ROZWINIĘCIU"),1514,522,15,Dim,0,2);
+     B.Text(V.Effect(),1115,552,22,Bone,0,0,398);
+     B.Text(V.Detail(),1115,586,19,Dim,0,0,396);
+-    if(!V.Traits){
+-        const int R=V.P.Rank(I),Goal=R<5?DzHero::Threshold[R+1]:150;
+-        B.Text(FString::Printf(TEXT("Praktyka   %d / %d PD"),V.P.Practice[I],Goal),1115,638,18,Bone);
+-        B.Text(FString::Printf(TEXT("Aktywne  %d%%"),V.P.Bonus(I)),1514,638,18,Gold,0,2);
++    if(Entry<3 || Entry==9){
++        const int Value=Entry==9?V.P.Gather():V.P.Practice[I];
++        const int Goal=DzHero::Threshold[J+1];
++        B.Text(FString::Printf(TEXT("Praktyka   %d / %d"),Value,Goal),1115,638,18,Bone);
+         B.Bar(1115,674,398,4,Wire);
+-        if(V.P.Practice[I])B.Bar(1115,674,398.f*V.P.Practice[I]/Goal,4,Gold);
++        if(Value)B.Bar(1115,674,398.f*(Value>Goal?Goal:Value)/Goal,4,Gold);
+     }else{
+-        B.Text(FString::Printf(TEXT("Stopień %d / 3"),Has),1115,641,19,Bone);
+-        B.Text(FString::Printf(TEXT("Od poziomu %d"),1+2*J),1514,641,19,Gold,0,2);
++        B.Text(FString::Printf(TEXT("Postać   %d"),V.P.Free()),1115,641,19,Bone);
++        B.Text(FString::Printf(TEXT("Pasywne   %d"),V.P.Passive()),1514,641,19,Gold,0,2);
      }
      B.Bar(1108,705,414,53,V.Ready()?FLinearColor(.035f,.127f,.108f):Shadow);
 +    if(V.Hover==SpendButton && V.Ready())B.Bar(1108,754,414,4,Patina);
@@ -534,7 +1332,7 @@ index eeb09be..b3371b8 100644
  
 +/** Draw a short, stable tooltip between the inner branches, away from the mouse. */
 +template<class Brush> void Tooltip(Brush& B,const Page& V){
-+    if(V.Hover<0 || V.Hover>=12)return;
++    if(V.Hover<0 || V.Hover>=PageButton)return;
 +    const bool Learned=V.Focus()<Owned(V.P,V.I,V.Traits,V.Story);
 +    const auto Color=V.Ready()?Patina:(Learned?Gold:Dim);
 +    B.Bar(446,331,208,70,Shadow);
@@ -563,7 +1361,7 @@ index eeb09be..b3371b8 100644
 +    B.Text(TEXT("[  ]  Gałąź    PgUp  Węzeł    LPM / End  Rozwiń"),52,845,19,Bone,0,0,542);
 +    B.Bar(613,833,219,52,V.Hover==PageButton?Wire:Shadow);
 +    B.Bar(851,833,213,52,V.Hover==CloseButton?Wire:Shadow);
-+    B.Text(V.Traits?TEXT("PgDn   Talenty"):TEXT("PgDn   Cechy"),723,845,19,Gold,0,1);
++    B.Text(V.Traits==1?TEXT("PgDn   Survival"):V.Traits?TEXT("PgDn   Talenty"):TEXT("PgDn   Cechy"),723,845,19,Gold,0,1);
 +    B.Text(TEXT("PPM   Zamknij"),957,845,19,Bone,0,1);
 +    B.Text(TEXT("Świat nie zatrzymuje się."),1546,842,20,Dim,1,2);
 +}
@@ -571,7 +1369,7 @@ index eeb09be..b3371b8 100644
  /** Render the complete chart, using a single texture and no network-side state. */
  template<class Brush> void Render(Brush& B,const Page& V){
      B.Backdrop();
-@@ -184,11 +227,8 @@ template<class Brush> void Render(Brush& B,const Page& V){
+@@ -184,11 +245,8 @@ template<class Brush> void Render(Brush& B,const Page& V){
      B.Icon(27,550,727,109,FLinearColor::White);
      B.Icon(2,550,727,119,Gold);
      Detail(B,V);
@@ -606,3 +1404,18 @@ index e5469fc..e05dc70 100644
      if(BattleLive)return BattleKeys.Contains(Key) && !PreviousBattleKeys.Contains(Key);
      const auto* PC=Cast<APlayerController>(Controller);
      return PC && PC->WasInputKeyJustPressed(Key);
+diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalWorldModel.h b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalWorldModel.h
+index 4df5359..7080884 100644
+--- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalWorldModel.h
++++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalWorldModel.h
+@@ -284,8 +284,8 @@ struct Snapshot {
+     bool Save(Stream& S){
+         // Versions 1 and 2 retain identical layouts; v3 extends valid stage IDs only.
+         // v4 persists damage per building. All earlier records are pristine.
+-        int Version=7;
+-        S.Field(Version,1,7);
++        int Version=8;
++        S.Field(Version,1,8);
+         if(Version>=4) S.Field(BuilderKit,0,1);
+         else BuilderKit=true;
+         Codec::Player(S,Pack,Gear,Story,Look,SurvivalStory::StageLimit(Version>=4?3:Version));
