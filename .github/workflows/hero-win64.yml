@@ -31,7 +31,7 @@ jobs:
           if ((Get-Item $root).Attributes -band 1024) {throw 'Linked build root'}
           New-Item -ItemType Directory -Path $dir | Out-Null
           $env:TEMP=$env:TMP=(New-Item -ItemType Directory -Path "$dir\tmp").FullName
-          $revision='857af59afe8ad7c0649f961d76c838ac843149f5'
+          $revision='095ad65fa721415fa206bf4d29b2ed2356db1188'
           $engine='D:\EPIC\UE_5.9'
           $src=Join-Path $dir 'src'
           $project=Join-Path $src 'unreal\SurvivalStarter'
@@ -45,7 +45,7 @@ jobs:
             git.exe -C $src config core.autocrlf false
             if ($LASTEXITCODE) { throw 'git init failed' }
           }
-          git.exe -C $src fetch --quiet --depth=1 https://github.com/sliferek2-cmyk/vg2_dzikieziemie.git $revision
+          git.exe -C $src fetch --quiet --depth=1 "$root\DzikieZiemie\src" HEAD
           if ($LASTEXITCODE) { throw 'Fetch failed' }
           git.exe -C $src -c core.autocrlf=false checkout -q --detach FETCH_HEAD
           if ($LASTEXITCODE -or (git.exe -C $src rev-parse HEAD) -ne $revision) { throw 'Checkout failed' }
@@ -61,12 +61,12 @@ jobs:
           $bundle="$dir\transfer"
           git init -q $bundle
           if ($LASTEXITCODE) {throw 'Transfer initialization failed'}
-          git -C $bundle fetch --quiet --depth=1 https://github.com/sliferek2-cmyk/dzikieziemie-build.git 1e622fe6700d33635a428d41a59b4236d142fb06
+          git -C $bundle fetch --quiet --depth=1 https://github.com/sliferek2-cmyk/dzikieziemie-build.git fc79400fadbc7f74b09ab6e13b721f70071a93fa
           if ($LASTEXITCODE) {throw 'Transfer fetch failed'}
           git -C $bundle -c core.autocrlf=false checkout --quiet --detach FETCH_HEAD
           if ($LASTEXITCODE) {throw 'Transfer checkout failed'}
-          foreach ($item in 'HeroWin64.patch','Czytaj.txt','Wyniki.txt') {Copy-Item -LiteralPath "$bundle\$item" -Destination $delivery}
-          if ((Get-FileHash "$delivery\HeroWin64.patch").Hash -ne '0acba935fc4af353008d311782836172874258a4087c3370cf7cf5b4f45ade94') {throw 'Transfer integrity error'}
+          foreach ($item in 'Traits.patch','Cechy.txt') {Copy-Item -LiteralPath "$bundle\$item" -Destination $delivery}
+          if ((Get-FileHash "$delivery\Traits.patch").Hash -ne '5d244132be7bd6d6a0ca2bde420ebd9d7a1a5addd58e30cbd98d1b0bec308d32') {throw 'Transfer integrity error'}
           $ini='unreal/SurvivalStarter/Config/DefaultEngine.ini'
           $changed=git -C "$good\src" diff --name-only HEAD
           if ($LASTEXITCODE -or ($changed | Where-Object {$_ -ne $ini})) {throw 'Review other local modifications'}
@@ -80,13 +80,14 @@ jobs:
             }
           }
           Write-Host "Local files checked $(@($other).Count)"
-          git.exe -C $src apply --check "$delivery\HeroWin64.patch"
+          git.exe -C $src apply --check "$delivery\Traits.patch"
           if ($LASTEXITCODE) {throw 'Patch incompatible'}
-          git.exe -C $src apply --index "$delivery\HeroWin64.patch"
+          git.exe -C $src apply --index "$delivery\Traits.patch"
           if ($LASTEXITCODE) {throw 'Integration failed'}
-          git.exe -C $src -c user.email=local@example.invalid -c user.name=Local commit -q -m 'Integrate solo progression and checkpoint tests locally'
+          git.exe -C $src -c user.email=local@example.invalid -c user.name=Local commit -q -m 'Integrate hero attribute branches on D'
           if ($LASTEXITCODE) {throw 'Local commit failed'}
           $local=git.exe -C $src rev-parse HEAD
+          if ($changed) {Copy-Item -LiteralPath "$good\src\$ini" -Destination "$src\$ini" -Force}
           Write-Host "Merged locally $local"
           if (Test-Path -LiteralPath $generated) { Move-Item -LiteralPath $generated -Destination (Join-Path $dir "previous-$env:GITHUB_RUN_ID") }
           $script=Join-Path $project 'Build-Demo8.ps1'
@@ -132,6 +133,8 @@ jobs:
             if (!$test.WaitForExit(180000)) {$test.Kill(); throw 'Progression timeout'}
             $expect="DZHeroQA ok=1 reload=$load xp=18 level=2 wood=6"
             if ($test.ExitCode -or !(Select-String -LiteralPath $report -SimpleMatch $expect -Quiet)) {throw "Progression failed $load"}
+            if (!(Select-String -LiteralPath $report -SimpleMatch "TraitsQA ok=1 reload=$load" -Quiet)) {throw 'Attribute verification failed'}
+            Write-Host "TraitsQA PASS reload=$load"
             Write-Host $expect
           }
           # Retain prior source, configuration and saved games. Replace only after checks.
@@ -141,15 +144,18 @@ jobs:
           Move-Item -LiteralPath $game -Destination "$dir\Windows"
           $env:TEMP=$env:TMP=$env:RUNNER_TEMP
           Assert-PlainTree $dir
-          foreach ($trash in $out,"$dir\tmp","$project\Intermediate","$project\DerivedDataCache","$project\Saved","$project\Binaries") {
+          foreach ($trash in $bundle,$out,"$dir\tmp","$project\Intermediate","$project\DerivedDataCache","$project\Saved","$project\Binaries") {
             if (Test-Path -LiteralPath $trash) {Remove-Item -LiteralPath $trash -Recurse -Force}
           }
           $saved='Windows\SurvivalStarter\Saved'
+          if (Test-Path "$dir\$saved") {Move-Item "$dir\$saved" "$delivery\QA-Saved"}
           if (Test-Path "$good\$saved") {
-            if (Test-Path "$dir\$saved") {Move-Item "$dir\$saved" "$delivery\QA-Saved"}
             Copy-Item -LiteralPath "$good\$saved" -Destination "$dir\$saved" -Recurse -Force
           }
-          Copy-Item "$delivery\Czytaj.txt" "$dir\Windows\Bohater.txt"
+          Copy-Item "$delivery\Cechy.txt" "$dir\Windows\Bohater.txt"
+          git -C $src apply --reverse --check "$delivery\Traits.patch"
+          if ($LASTEXITCODE) {throw 'Source verification failed'}
+          "$local Win64 DuelQA 0/1 PASS, TraitsQA write/load PASS, HeroQA write/load PASS" | Set-Content "$delivery\Win64-verification.txt"
           $local | Set-Content "$dir\.dz-managed" -Encoding ASCII
           $local | Set-Content "$dir\Windows\revision.txt" -Encoding ASCII
           [IO.Directory]::Move($good,$old)
