@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   storage:
-    if: github.event.before == '298b2c9ecd43f5131a107b6989277d54e4f88fbc'
+    if: github.event.before == '0bb255f8124a3a00800daaa969a08de518de04b7'
     runs-on: [self-hosted, Windows, X64, ue59]
     steps:
       - shell: powershell
@@ -16,20 +16,48 @@ jobs:
           $log = Join-Path $env:RUNNER_TEMP "storage-$env:GITHUB_RUN_ID.txt"
           "STATS=$log" >> $env:GITHUB_ENV
           function Record([string]$Line) { $Line | Out-File -LiteralPath $log -Append -Encoding utf8 }
-          # Inventory only project build, temp and cache roots; flag saves and reparse points.
-          foreach($root in 'D:\DZBuilds','D:\DZTemp','D:\DZCache'){
-            foreach($d in Get-ChildItem -LiteralPath $root -Directory -Force){
-              if($d.Attributes -band 1024){continue}
-              foreach($part in Get-ChildItem -LiteralPath $d.FullName -Force){
-                if($part.Attributes -band 1024){continue}
-                $all=@(Get-ChildItem -LiteralPath $part.FullName -Force -Recurse)
-                $size=($all | Where-Object {!$_.PSIsContainer} | Measure-Object Length -Sum).Sum
-                $saves=@($all | Where-Object {$_.Extension -eq '.sav' -or ($_.Attributes -band 1024)})
-                Record "$($d.FullName)\$($part.Name) $size savesLinks=$($saves.Count)"
+          # Refuse to remove unmanaged trees or walk junctions.
+          $ErrorActionPreference='Stop'
+          function Assert-ManagedTree([string]$Path){
+            if(!(Test-Path -LiteralPath "$Path\.dz-managed" -PathType Leaf) -or
+              (Get-Content -LiteralPath "$Path\.dz-managed" -First 1) -notmatch '^[a-f0-9]{40}$' -or
+              ((Get-Item -LiteralPath $Path).Attributes -band 1024) -or
+              (Get-ChildItem -LiteralPath $Path -Recurse -Force -Attributes ReparsePoint | Select-Object -First 1)){throw "Not a managed folder: $Path"}
+          }
+          
+          # Complete publication of the precise package whose EXE passed the Valley test.
+          $src='D:\DZBuilds\Demo\run-51432832980-1'
+          $good='D:\DZBuilds\Demo\LastGood'
+          $rev='857af59afe8ad7c0649f961d76c838ac843149f5'
+          function Confirm-Demo([string]$Path) {
+            Assert-ManagedTree $Path
+            if((Get-Content "$Path\.dz-managed") -ne $rev -or (Get-Content "$Path\Windows\REVISION.txt") -ne $rev){throw 'Wrong revision'}
+            foreach($asset in 'START-Dzikie-Ziemie.bat','SurvivalStarter.exe','SurvivalStarter\Binaries\Win64\SurvivalStarter.exe','SurvivalStarter\Content\IronOrc.dzb'){
+              if((Get-Item "$Path\Windows\$asset").Length -lt 1){throw 'Missing asset'}
+            }
+            if(!(Get-ChildItem "$Path\Windows\SurvivalStarter\Content\Paks" -Filter '*.pak')){throw 'No package'}
+          }
+          if(!(Test-Path $good)){
+            Confirm-Demo $src
+            try {[IO.Directory]::Move($src,$good)}
+            catch {
+              $stage='D:\DZBuilds\Demo\verified-51432832980'
+              if(Test-Path $stage){throw 'Staging conflict'}
+              robocopy $src $stage /E /COPY:DAT /XJ /R:2 /W:2 /NFL /NDL /NJH /NJS | Out-Null
+              if($LASTEXITCODE -ge 8){throw 'Failed copy'}
+              foreach($f in Get-ChildItem $src -File -Recurse -Force){
+                $target=$stage+$f.FullName.Substring($src.Length)
+                if((Get-FileHash -LiteralPath $f.FullName).Hash -ne (Get-FileHash -LiteralPath $target).Hash){throw 'Hash mismatch'}
               }
+              Confirm-Demo $stage
+              [IO.Directory]::Move($stage,$good)
+              Confirm-Demo $good
+              Remove-Item -LiteralPath $src -Force -Recurse
             }
           }
-          foreach ($d in 'C','D') { Record "$d $((Get-PSDrive $d).Free)" }
+          Confirm-Demo $good
+          Record "READY $good $((Get-ChildItem $good -Recurse -File -Force|Measure-Object Length -Sum).Sum)"
+          exit 0
       - uses: actions/upload-artifact@v4
         if: always() && env.STATS != ''
         with:
