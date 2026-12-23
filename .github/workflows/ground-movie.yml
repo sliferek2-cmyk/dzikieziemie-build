@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   capture:
-    if: github.event.created == true
+    if: github.event.before == 'd07fa20b8784b7a712c57f3b53a319277ab5e234'
     runs-on: [self-hosted, Windows, X64, ue59]
     timeout-minutes: 60
     env:
@@ -89,7 +89,7 @@ jobs:
           $ff = Get-Command ffmpeg.exe -ErrorAction SilentlyContinue
           if ($ff) {
             & $ff.Source -v error -framerate 25 -i "$dir\take%04d.png" -vf "setpts=2*PTS,format=yuv420p" -c:v libx264 -crf 17 -movflags +faststart "$report\DZ-Ground.mp4"
-            if ($LASTEXITCODE -ne 0) { throw 'Encoding failed' }
+            if ($LASTEXITCODE -ne 0) { Copy-Item -LiteralPath $dir -Destination $report -Recurse }
           } else {
             Copy-Item -LiteralPath $dir -Destination $report -Recurse
           }
