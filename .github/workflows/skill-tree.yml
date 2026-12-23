@@ -61,12 +61,12 @@ jobs:
           $bundle="$dir\transfer"
           git init -q $bundle
           if ($LASTEXITCODE) {throw 'Transfer initialization failed'}
-          git -C $bundle fetch --quiet --depth=1 https://github.com/sliferek2-cmyk/dzikieziemie-build.git aa48dbe6eee60fbcacfe00b4426c1cb091c3f399
+          git -C $bundle fetch --quiet --depth=1 https://github.com/sliferek2-cmyk/dzikieziemie-build.git 5c17c1ae298d7aeb65317a0dfca15921c7a35639
           if ($LASTEXITCODE) {throw 'Transfer fetch failed'}
           git -C $bundle -c core.autocrlf=false checkout --quiet --detach FETCH_HEAD
           if ($LASTEXITCODE) {throw 'Transfer checkout failed'}
           foreach ($item in 'Mouse.patch','LAN.txt') {Copy-Item -LiteralPath "$bundle\$item" -Destination $delivery}
-          if ((Get-FileHash "$delivery\Mouse.patch").Hash -ne '3fa1b4911ba5010a0ee3419118effb04a9bd4e0c711116b16b124687f2441abc') {throw 'Transfer integrity error'}
+          if ((Get-FileHash "$delivery\Mouse.patch").Hash -ne '0634bd0e37d5704f30577ab68aac4684e7b52b31dae11946e726b18645a76d42') {throw 'Transfer integrity error'}
           $ini='unreal/SurvivalStarter/Config/DefaultEngine.ini'
           $changed=git -C "$good\src" diff --name-only HEAD
           if ($LASTEXITCODE -or ($changed | Where-Object {$_ -ne $ini})) {throw 'Review other local modifications'}
