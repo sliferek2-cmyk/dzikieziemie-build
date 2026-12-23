@@ -31,7 +31,7 @@ jobs:
           if ((Get-Item $root).Attributes -band 1024) {throw 'Linked build root'}
           New-Item -ItemType Directory -Path $dir | Out-Null
           $env:TEMP=$env:TMP=(New-Item -ItemType Directory -Path "$dir\tmp").FullName
-          $revision='095ad65fa721415fa206bf4d29b2ed2356db1188'
+          $revision='47f446519fb3464e78df9f61e500666605e694fe'
           $engine='D:\EPIC\UE_5.9'
           $src=Join-Path $dir 'src'
           $project=Join-Path $src 'unreal\SurvivalStarter'
@@ -61,12 +61,12 @@ jobs:
           $bundle="$dir\transfer"
           git init -q $bundle
           if ($LASTEXITCODE) {throw 'Transfer initialization failed'}
-          git -C $bundle fetch --quiet --depth=1 https://github.com/sliferek2-cmyk/dzikieziemie-build.git fc79400fadbc7f74b09ab6e13b721f70071a93fa
+          git -C $bundle fetch --quiet --depth=1 https://github.com/sliferek2-cmyk/dzikieziemie-build.git 47f8a7b009c1e555e53e1fff1c1d26b84cc8154c
           if ($LASTEXITCODE) {throw 'Transfer fetch failed'}
           git -C $bundle -c core.autocrlf=false checkout --quiet --detach FETCH_HEAD
           if ($LASTEXITCODE) {throw 'Transfer checkout failed'}
-          foreach ($item in 'Traits.patch','Cechy.txt') {Copy-Item -LiteralPath "$bundle\$item" -Destination $delivery}
-          if ((Get-FileHash "$delivery\Traits.patch").Hash -ne '5d244132be7bd6d6a0ca2bde420ebd9d7a1a5addd58e30cbd98d1b0bec308d32') {throw 'Transfer integrity error'}
+          foreach ($item in 'Lan.patch','LAN.txt') {Copy-Item -LiteralPath "$bundle\$item" -Destination $delivery}
+          if ((Get-FileHash "$delivery\Lan.patch").Hash -ne '7bac15c343c76bb101c8c2ef0d848ce331e7b45ad5981537a199c46304ee242b') {throw 'Transfer integrity error'}
           $ini='unreal/SurvivalStarter/Config/DefaultEngine.ini'
           $changed=git -C "$good\src" diff --name-only HEAD
           if ($LASTEXITCODE -or ($changed | Where-Object {$_ -ne $ini})) {throw 'Review other local modifications'}
@@ -80,11 +80,11 @@ jobs:
             }
           }
           Write-Host "Local files checked $(@($other).Count)"
-          git.exe -C $src apply --check "$delivery\Traits.patch"
+          git.exe -C $src apply --check "$delivery\Lan.patch"
           if ($LASTEXITCODE) {throw 'Patch incompatible'}
-          git.exe -C $src apply --index "$delivery\Traits.patch"
+          git.exe -C $src apply --index "$delivery\Lan.patch"
           if ($LASTEXITCODE) {throw 'Integration failed'}
-          git.exe -C $src -c user.email=local@example.invalid -c user.name=Local commit -q -m 'Integrate hero attribute branches on D'
+          git.exe -C $src -c user.email=local@example.invalid -c user.name=Local commit -q -m 'Add per-player LAN progression and owner saves'
           if ($LASTEXITCODE) {throw 'Local commit failed'}
           $local=git.exe -C $src rev-parse HEAD
           if ($changed) {Copy-Item -LiteralPath "$good\src\$ini" -Destination "$src\$ini" -Force}
@@ -137,6 +137,57 @@ jobs:
             Write-Host "TraitsQA PASS reload=$load"
             Write-Host $expect
           }
+          # Launch separate game processes on loopback. Keep the two save directories isolated.
+          $guestDir="$dir\Guest"
+          Copy-Item -LiteralPath $game -Destination $guestDir -Recurse
+          $guestExe="$guestDir\SurvivalStarter\Binaries\Win64\SurvivalStarter.exe"
+          $pictures="$delivery\Screens"
+          New-Item -ItemType Directory -Path $pictures | Out-Null
+          # Fail with a limited diagnostic summary, never publish user logs.
+          function Wait-LanEvent($proc,$logPath,$marker) {
+            for($i=0;$i -lt 100;$i++){
+              if ((Test-Path $logPath) -and (Select-String -LiteralPath $logPath -SimpleMatch $marker -Quiet)) {Write-Host $marker;return}
+              if ($proc.HasExited) {break}
+              Start-Sleep -Seconds 1
+            }
+            if (Test-Path $logPath) {
+              Get-Content $logPath | Where-Object {$_ -match 'DZLAN|NetworkFailure|TravelFailure|Error:|Failed to spawn|NetDriver.*listening|Connection TIMED OUT|PendingConnectionFailure|Join succeeded'} | Select-Object -Last 12 | ForEach-Object { Write-Host ($_ -replace '[A-Za-z]:[\\/]\S+','[path]') }
+            }
+            throw "Game did not confirm $marker"
+          }
+          # End only the exact acceptance-test instance started by this run.
+          function Stop-TestGame($proc) {
+            if ($proc -and !$proc.HasExited) {$proc.Kill(); $null=$proc.WaitForExit(20000)}
+          }
+          foreach ($load in 0,1) {
+            $server=$null
+            $client=$null
+            $common=@('-DZLanQA','-dx11','-RenderOffscreen','-unattended','-nosound','-windowed','-ResX=1600','-ResY=900','-NoSteam','-FORCELOGFLUSH','-ExecCmds="t.MaxFPS 30"')
+            if ($load) {$common+='-DZLanRead'}
+            $hostLog="$dir\server-$load.log"
+            $peerLog="$dir\guest-$load.log"
+            $port=17880+$load
+            try {
+              $server=Start-Process $exe -ArgumentList (@('/Game/Maps/SurvivalMap?listen',"-port=$port",'-MULTIHOME=127.0.0.1',"-abslog=$hostLog")+$common) -WorkingDirectory (Split-Path $exe) -PassThru
+              Wait-LanEvent $server $hostLog "DZLAN PASS host=1 reload=$load xp=12 level=2 talent=1 attribute=1"
+              $client=Start-Process $guestExe -ArgumentList (@("127.0.0.1:$port","-abslog=$peerLog")+$common) -WorkingDirectory (Split-Path $guestExe) -PassThru
+              Wait-LanEvent $client $peerLog "DZLAN PASS host=0 reload=$load xp=30 level=3 talent=1 attribute=1"
+              Start-Sleep -Seconds 3
+              if ($server.HasExited -or $client.HasExited) {throw 'LAN session closed early'}
+              $pic=if($load){'Cechy.png'}else{'Umiejetnosci.png'}
+              $shot=Get-ChildItem "$game\SurvivalStarter\Saved" -Recurse -File -Filter $pic | Select-Object -First 1
+              if (!$shot -or $shot.Length -lt 4096) {throw "Missing render $pic"}
+              Copy-Item -LiteralPath $shot.FullName -Destination "$pictures\$pic"
+              Write-Host "Verified $pic $($shot.Length) bytes"
+            } finally {Stop-TestGame $client; Stop-TestGame $server}
+          }
+          Assert-PlainTree $guestDir
+          Remove-Item -LiteralPath $guestDir -Recurse -Force
+          "screens=$pictures" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          # Keep player input out of the command interpreter. Pass only a validated IPv4 address.
+          @('@echo off','cd /d "%~dp0"','start "" "SurvivalStarter.exe" /Game/Maps/SurvivalMap?listen -dx11 -NoSteam') | Set-Content "$game\LAN-Host.bat" -Encoding ASCII
+          @('@echo off','cd /d "%~dp0"','powershell.exe -NoProfile -Command "$ip=[IPAddress]::Parse((Read-Host ''IPv4 gospodarza'')); if ($ip.AddressFamily -eq ''InterNetwork'') { Start-Process ''.\SurvivalStarter.exe'' -ArgumentList @($ip.ToString(),''-dx11'',''-NoSteam'') }"') | Set-Content "$game\LAN-Dolacz.bat" -Encoding ASCII
+          Copy-Item "$delivery\LAN.txt" "$game\LAN.txt"
           # Retain prior source, configuration and saved games. Replace only after checks.
           $old="$root\Previous-$env:GITHUB_RUN_ID"
           if (Get-Process -Name SurvivalStarter -ErrorAction SilentlyContinue) {throw 'Game is running'}
@@ -152,13 +203,20 @@ jobs:
           if (Test-Path "$good\$saved") {
             Copy-Item -LiteralPath "$good\$saved" -Destination "$dir\$saved" -Recurse -Force
           }
-          Copy-Item "$delivery\Cechy.txt" "$dir\Windows\Bohater.txt"
-          git -C $src apply --reverse --check "$delivery\Traits.patch"
+          Copy-Item "$good\Windows\Bohater.txt" "$dir\Windows\Bohater.txt"
+          git -C $src apply --reverse --check "$delivery\Lan.patch"
           if ($LASTEXITCODE) {throw 'Source verification failed'}
-          "$local Win64 DuelQA 0/1 PASS, TraitsQA write/load PASS, HeroQA write/load PASS" | Set-Content "$delivery\Win64-verification.txt"
+          "$local Win64 DuelQA 0/1 PASS, TraitsQA write/load PASS, HeroQA write/load PASS LAN host and guest restart PASS" | Set-Content "$delivery\Win64-verification.txt"
           $local | Set-Content "$dir\.dz-managed" -Encoding ASCII
           $local | Set-Content "$dir\Windows\revision.txt" -Encoding ASCII
           [IO.Directory]::Move($good,$old)
           try {[IO.Directory]::Move($dir,$good)}
           catch {if (!(Test-Path $good)) {[IO.Directory]::Move($old,$good)};throw}
           Write-Host "Verified D:\DZBuilds\DzikieZiemie\Windows"
+      - name: Save synthetic gameplay screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: LAN-Skills
+          path: ${{ env.screens }}
+          retention-days: 7
+          if-no-files-found: error
