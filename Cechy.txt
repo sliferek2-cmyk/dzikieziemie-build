@@ -1,0 +1,27 @@
+DZIKIE ZIEMIE  /  BLIZNY OCALAŁEGO
+Insert otwiera księgę. PgDn zmienia stronę. [ i ] zmieniają gałąź.
+End wydaje punkt na stałe. Świat nadal żyje. F5 zapisuje, F6 wczytuje w kreatorze.
+
+Po rozmowie z mentorem w fabule masz punkt za każdy osiągnięty poziom, wliczając pierwszy.
+Do rozdania jest 7 punktów cech. Punkty talentów zawodowych pozostają osobne.
+Stopnie I, II i III wymagają poziomu 1, 3 i 5. Każdy stopień kosztuje jeden punkt.
+Wybieraj ostrożnie. Mistrzostwo osiągniesz najwyżej w dwóch dziedzinach naraz.
+
+SIŁA   /   Ostatni cios
+Każdy stopień daje 4% obrażeń w zwarciu przed redukcją przez pancerz.
+Przy III stopniu i zdrowiu do 35 pkt masz łącznie 20% premii.
+
+ZRĘCZNOŚĆ   /   Cisza przed świtem
+Każdy stopień daje 4% obrażeń pocisków. Przy III stopniu i co najmniej 70 pkt energii
+w chwili trafienia premia wynosi łącznie 20%.
+
+WYTRZYMAŁOŚĆ   /   Głód nie ma twarzy
+Każdy stopień obniża koszt sprintu o 4 punkty procentowe. Na III stopniu
+głód i odwodnienie odbierają 1,5 zamiast 2 pkt zdrowia na sekundę.
+
+INTELIGENCJA   /   Wiedza z popiołów
+Każdy stopień daje dodatkowy PD za udane wykonanie przedmiotu.
+Na III stopniu odebranie urobku ze złoża daje 7 zamiast 5 PD.
+
+Tryb solo. Zapis v7 czyta wcześniejsze zapisy i zachowuje talenty oraz PD.
+Stare demo nie odczyta nowych zapisów v7.
