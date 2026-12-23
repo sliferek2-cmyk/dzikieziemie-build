@@ -1,0 +1,17 @@
+name: DZ gameplay source index
+on:
+  push:
+    branches: [codex/dz-storage-check]
+    paths: [.github/workflows/hero-index.yml]
+permissions: {}
+jobs:
+  inventory:
+    runs-on: [self-hosted, Windows, X64, ue59]
+    timeout-minutes: 15
+    steps:
+      - name: Index tracked gameplay code and design notes
+        shell: powershell
+        run: |
+          # Read tracked paths of the verified source only.
+          $src='D:\DZBuilds\DzikieZiemie\src'
+          git -C $src ls-tree -r --name-only 857af59afe8ad7c0649f961d76c838ac843149f5 | Where-Object {$_ -match 'SurvivalStarter/Source/SurvivalStarter/[^/]+\.cpp$|\.md$' -and $_ -notmatch 'ThirdParty|vendor'} | ForEach-Object {$_ -replace '^unreal/SurvivalStarter/Source/SurvivalStarter/',''}
