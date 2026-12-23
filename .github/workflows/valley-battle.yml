@@ -6,12 +6,12 @@ permissions:
   contents: read
 jobs:
   valley:
-    if: github.event.before == 'ad10ff444edc35b7afd22995b434022bca91ff4f'
+    if: github.event.before == '34857f7d4abc4b3a502876855d39137ab37d46a4'
     runs-on: [self-hosted, Windows, X64, ue59]
     timeout-minutes: 60
     env:
       UE_ROOT: 'D:\EPIC\UE_5.9'
-      REVISION: '25f8314f71c1798fc8dbf2adfd9282cea49e078d'
+      REVISION: '6fa979a6ff1c51117ebf3b680cfc63aaa2ea26b5'
     steps:
       # Check installed engine before downloading any game code.
       - name: Preflight
@@ -64,7 +64,7 @@ jobs:
           if (!(Test-Path -LiteralPath $script)) { throw 'Art import script missing' }
           # Material compilation needs rendering enabled in the Python commandlet.
           $editor = Join-Path $env:UE_ROOT 'Engine\Binaries\Win64\UnrealEditor-Cmd.exe'
-          & $editor "$env:DZ_PROJECT" -run=pythonscript "-script=$script" -AllowCommandletRendering -unattended -nop4 -nosplash -stdout -FullStdOutLogOutput "-abslog=$report\ArtImport.log"
+          & $editor "$env:DZ_PROJECT" -DZOrcs -run=pythonscript "-script=$script" -AllowCommandletRendering -unattended -nop4 -nosplash -stdout -FullStdOutLogOutput "-abslog=$report\ArtImport.log"
           if ($LASTEXITCODE -ne 0) { throw "Art import process failed: $LASTEXITCODE" }
           if (!(Test-Path -LiteralPath $stamp)) { throw 'Art import success marker missing' }
           $art = Get-Content -LiteralPath $stamp -Raw | ConvertFrom-Json
@@ -101,8 +101,11 @@ jobs:
           $report = $env:DZ_REPORT
           $log = Join-Path $report 'Valley.log'
           $editor = Join-Path $env:UE_ROOT 'Engine\Binaries\Win64\UnrealEditor-Cmd.exe'
-          & $editor "$env:DZ_PROJECT" -game -Dolina1000 -DZValleyBattle -UseFixedTimeStep -FPS=25 -windowed -ResX=1280 -ResY=720 -unattended -nop4 -nosplash -nosound -stdout -FullStdOutLogOutput "-abslog=$log"
+          & $editor "$env:DZ_PROJECT" -game -DZOrcs -Dolina1000 -DZValleyBattle -UseFixedTimeStep -FPS=25 -windowed -ResX=1280 -ResY=720 -unattended -nop4 -nosplash -nosound -stdout -FullStdOutLogOutput "-abslog=$log"
           if ($LASTEXITCODE -ne 0) { throw 'Editor failed' }
+          foreach ($rank in 0,1,2) {
+            if (!(Select-String -Path $log -SimpleMatch "OrcTrial applied rank=$rank" -Quiet)) { throw "Missing orc variant $rank" }
+          }
           $dir = Join-Path (Split-Path -Parent $env:DZ_PROJECT) 'Saved\ValleyBattle'
           if (!(Test-Path $dir)) { throw 'Missing valley capture' }
           Add-Type -AssemblyName System.Drawing
