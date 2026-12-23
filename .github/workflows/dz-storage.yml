@@ -1,42 +1,108 @@
-name: DZ storage inventory
+name: DZ Win64 verified demo
 on:
   push:
     branches: [codex/dz-storage-check]
     paths: [.github/workflows/dz-storage.yml]
 permissions: {}
 jobs:
-  inventory:
+  package:
     runs-on: [self-hosted, Windows, X64, ue59]
-    timeout-minutes: 15
+    timeout-minutes: 120
+    concurrency: dz-win64-local
     steps:
-      - name: Measure project outputs without modifying files
+      - name: Build isolated Win64 demo and test gameplay
         shell: powershell
         run: |
-          # Report aggregate sizes only for project outputs. Skip linked directories.
           $ErrorActionPreference='Stop'
-          $free=[math]::Floor((Get-PSDrive D).Free/1GB)
-          Write-Host "D free GiB $free"
-          foreach ($root in 'D:\DZBuilds','D:\DZTemp') {
-            if (!(Test-Path -LiteralPath $root)) {continue}
-            if ((Get-Item -LiteralPath $root).Attributes -band 1024) {continue}
-            foreach ($folder in Get-ChildItem -LiteralPath $root -Directory) {
-              if ($folder.Name -notmatch '^(Editor|Duel115|Demo[0-9]+|run-[0-9-]+)$') {continue}
-              $queue=New-Object System.Collections.Queue
-              $queue.Enqueue($folder)
-              $bytes=0L
-              $games=0
-              while ($queue.Count) {
-                $next=$queue.Dequeue()
-                if ($next.Attributes -band 1024) {continue}
-                foreach ($entry in Get-ChildItem -LiteralPath $next.FullName -Force) {
-                  if ($entry.Attributes -band 1024) {continue}
-                  if ($entry.PSIsContainer) {$queue.Enqueue($entry)}
-                  else {
-                    $bytes+=$entry.Length
-                    if ($entry.Name -eq 'SurvivalStarter.exe') {$games++}
-                  }
-                }
+          # Refuse to traverse links when pruning generated output.
+          function Assert-PlainTree([string]$Path) {
+            $q=New-Object System.Collections.Queue
+            $q.Enqueue((Get-Item -Force -LiteralPath $Path))
+            while ($q.Count) {
+              $item=$q.Dequeue()
+              if ($item.Attributes -band 1024) {throw 'Linked item in build'}
+              if ($item.PSIsContainer) {
+                foreach ($child in Get-ChildItem -LiteralPath $item.FullName -Force) {$q.Enqueue($child)}
               }
-              Write-Host "$($folder.Name) MiB $([math]::Round($bytes/1MB)) executables $games"
             }
           }
+          $root='D:\DZBuilds'
+          $dir=Join-Path $root "candidate-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          if ((Get-Item $root).Attributes -band 1024) {throw 'Linked build root'}
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          $env:TEMP=$env:TMP=(New-Item -ItemType Directory -Path "$dir\tmp").FullName
+          $revision='857af59afe8ad7c0649f961d76c838ac843149f5'
+          $engine='D:\EPIC\UE_5.9'
+          $src=Join-Path $dir 'src'
+          $project=Join-Path $src 'unreal\SurvivalStarter'
+          $wind=Join-Path $project 'Saved\Logs\TreeWind.log'
+          $generated=Join-Path $project 'Content\SurvivalArt\TreeWind'
+          $out=Join-Path $dir "test-$env:GITHUB_RUN_ID"
+          $log=Join-Path $dir "compile-$env:GITHUB_RUN_ID.log"
+          if (!(Test-Path -LiteralPath $src)) {
+            New-Item -ItemType Directory -Path $src -Force | Out-Null
+            git.exe -C $src init -q
+            if ($LASTEXITCODE) { throw 'git init failed' }
+          }
+          git.exe -C $src fetch --quiet --depth=1 https://github.com/sliferek2-cmyk/vg2_dzikieziemie.git $revision
+          if ($LASTEXITCODE) { throw 'Fetch failed' }
+          git.exe -C $src checkout -q --detach FETCH_HEAD
+          if ($LASTEXITCODE -or (git.exe -C $src rev-parse HEAD) -ne $revision) { throw 'Checkout failed' }
+          if (Test-Path -LiteralPath $generated) { Move-Item -LiteralPath $generated -Destination (Join-Path $dir "previous-$env:GITHUB_RUN_ID") }
+          $script=Join-Path $project 'Build-Demo8.ps1'
+          Write-Host "Building $revision for Win64"
+          $proc=Start-Process powershell.exe -ArgumentList @('-NoProfile','-NonInteractive','-File',$script,'-EngineRoot',$engine,'-Archive',$out) -Wait -PassThru -RedirectStandardOutput $log -RedirectStandardError "$log.err"
+          if ($proc.ExitCode -ne 0) {
+            Get-Content -LiteralPath @($log,"$log.err",$wind) -ErrorAction SilentlyContinue | Where-Object { $_ -match 'LogPython: Error|Error:|error C[0-9]|Error [A-Z]+[0-9]|failed|Exception' } | Select-Object -Last 25 | ForEach-Object { Write-Host ($_ -replace '[A-Za-z]:[\\/][^"]*?[\\/](Art|Engine|Content|Source)[\\/]','.../$1/') }
+            throw "Build failed $($proc.ExitCode)"
+          }
+          $game = Join-Path $out 'Windows'
+          foreach ($file in 'SurvivalStarter.exe','START-Dzikie-Ziemie.bat','SurvivalStarter\Content\IronOrc.dzb','4-Arena.bat','3-Dolina-1km.bat','SurvivalStarter\Content\DZRide.bin','CZYTAJ.txt') {
+              if ((Get-Item -LiteralPath (Join-Path $game $file)).Length -le 0) { throw "Empty package file: $file" }
+          }
+          if (!(Get-ChildItem -LiteralPath (Join-Path $game 'SurvivalStarter\Content\Paks') -Filter '*.pak' -File)) { throw 'Missing game archive' }
+          if (Select-String -LiteralPath $log -Pattern 'Failed to compile Material.*TreeWind|Shader compilation failures' -Quiet) { throw 'Shader error, inspect compile.log' }
+          $revision | Set-Content -LiteralPath (Join-Path $game 'revision.txt') -Encoding Ascii
+          Write-Host "Verified package test-$env:GITHUB_RUN_ID"
+
+          # Run the actual packaged executable in a private offscreen viewport.
+          $exe=Join-Path $game 'SurvivalStarter\Binaries\Win64\SurvivalStarter.exe'
+          $bad=0
+          foreach ($case in 0,1) {
+            $form=$case
+            if ($case -gt 3) { $form=$case-3 }
+            if ($case -ge 7) { $form=2 }
+            $report=Join-Path $out "duel-$case.log"
+            $argsGame=@('/Game/Maps/SurvivalMap','-Dolina1000','-DuelArena','-DZOrcs','-DZCheck','-DuelQA',"-DuelForm=$form",'-DuelRagTest','-UseFixedTimeStep','-FPS=60','-dx11','-RenderOffscreen','-unattended','-nosound','-windowed','-ResX=960','-ResY=540',"-abslog=$report")
+            if ($case -gt 3) { $argsGame += '-DuelBowFinish' }
+            if ($case -eq 7) { $argsGame += '-DuelBoxKg=8' }
+            if ($case -eq 8) { $argsGame += '-DuelBoxKg=120' }
+            $probe=Start-Process -FilePath $exe -ArgumentList $argsGame -PassThru -WorkingDirectory (Split-Path $exe)
+            if (!$probe.WaitForExit(240000)) { $probe.Kill(); throw 'Duel timeout' }
+            Get-Content -LiteralPath $report | Where-Object { $_ -match 'DuelQA |Fatal error|Assertion failed|Shader compilation failures' } | Select-Object -Last 25
+            if ($probe.ExitCode -ne 0 -or !(Select-String -LiteralPath $report -SimpleMatch 'DuelQA result=PASS' -Quiet)) { $bad+=1; Write-Host "Duel form $form failed" }
+          }
+          if ($bad) {throw 'Gameplay check failed'}
+          # Publish only a tested game and matching source. Restore the earlier directory on rename failure.
+          $good="$root\DzikieZiemie"
+          $old="$root\rollback-$env:GITHUB_RUN_ID"
+          if (Test-Path $good) {
+            Assert-PlainTree $good
+            $changes=git.exe -C "$good\src" status --porcelain --ignored
+            if ($LASTEXITCODE -or $changes) {throw 'Preserve local source changes'}
+            if (!(Test-Path "$good\.dz-managed")) {throw 'Unmanaged destination'}
+            Assert-PlainTree $good
+            if (Test-Path "$good\Windows\SurvivalStarter\Saved\SaveGames") {throw 'Preserve saves before replacement'}
+          }
+          Move-Item -LiteralPath $game -Destination "$dir\Windows"
+          $env:TEMP=$env:TMP=$env:RUNNER_TEMP
+          Assert-PlainTree $dir
+          foreach ($trash in $out,"$dir\tmp","$project\Intermediate","$project\DerivedDataCache","$project\Saved","$project\Binaries") {
+            if (Test-Path -LiteralPath $trash) {Remove-Item -LiteralPath $trash -Recurse -Force}
+          }
+          $revision | Set-Content "$dir\.dz-managed"
+          if (Test-Path $good) {[IO.Directory]::Move($good,$old)}
+          try {[IO.Directory]::Move($dir,$good)}
+          catch {if (Test-Path $old) {[IO.Directory]::Move($old,$good)};throw}
+          if (Test-Path $old) {Remove-Item -LiteralPath $old -Recurse -Force}
+          Write-Host "Verified $good\Windows"
