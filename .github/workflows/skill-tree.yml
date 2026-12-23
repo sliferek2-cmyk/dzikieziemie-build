@@ -61,12 +61,12 @@ jobs:
           $bundle="$dir\transfer"
           git init -q $bundle
           if ($LASTEXITCODE) {throw 'Transfer initialization failed'}
-          git -C $bundle fetch --quiet --depth=1 https://github.com/sliferek2-cmyk/dzikieziemie-build.git 0d955d11660a7e25dc4a9c4615f3142611349c4e
+          git -C $bundle fetch --quiet --depth=1 https://github.com/sliferek2-cmyk/dzikieziemie-build.git d28a085d261b911912d8d0f982f705c54683d20e
           if ($LASTEXITCODE) {throw 'Transfer fetch failed'}
           git -C $bundle -c core.autocrlf=false checkout --quiet --detach FETCH_HEAD
           if ($LASTEXITCODE) {throw 'Transfer checkout failed'}
           foreach ($item in 'Mouse.patch','LAN.txt') {Copy-Item -LiteralPath "$bundle\$item" -Destination $delivery}
-          if ((Get-FileHash "$delivery\Mouse.patch").Hash -ne 'd75a17a711e4bf1f66459be672607b9a933e9e96ee9bfec0ab5e4da88a17848b') {throw 'Transfer integrity error'}
+          if ((Get-FileHash "$delivery\Mouse.patch").Hash -ne '32cdd76dac23b6ebd19fb56473b842895ecab4cb1c01eb658ccc11cc1902762e') {throw 'Transfer integrity error'}
           $ini='unreal/SurvivalStarter/Config/DefaultEngine.ini'
           $changed=git -C "$good\src" diff --name-only HEAD
           if ($LASTEXITCODE -or ($changed | Where-Object {$_ -ne $ini})) {throw 'Review other local modifications'}
@@ -84,7 +84,7 @@ jobs:
           if ($LASTEXITCODE) {throw 'Patch incompatible'}
           git.exe -C $src apply --index "$delivery\Mouse.patch"
           if ($LASTEXITCODE) {throw 'Integration failed'}
-          git.exe -C $src -c user.email=local@example.invalid -c user.name=Local commit -q -m 'Add interactive mouse navigation and purchases to both tree pages'
+          git.exe -C $src -c user.email=local@example.invalid -c user.name=Local commit -q -m 'Add interactive mouse navigation and purchases to three five-tier chapters'
           if ($LASTEXITCODE) {throw 'Local commit failed'}
           $local=git.exe -C $src rev-parse HEAD
           if ($changed) {Copy-Item -LiteralPath "$good\src\$ini" -Destination "$src\$ini" -Force}
@@ -133,7 +133,7 @@ jobs:
             if (!$test.WaitForExit(180000)) {$test.Kill(); throw 'Progression timeout'}
             Get-Content -LiteralPath $report | Where-Object {$_ -match 'TreeMouseQA|DZHeroQA ok=|TraitsQA ok=|SkillAtlas ready'} | Select-Object -Last 6
             if (!(Select-String -LiteralPath $report -SimpleMatch "TreeMouseQA ok=1 reload=$load" -Quiet)) {throw 'Pointer checks failed'}
-            $expect="DZHeroQA ok=1 reload=$load xp=18 level=2 wood=6"
+            $expect="DZHeroQA ok=1 reload=$load xp=90 level=10 wood=6"
             if ($test.ExitCode -or !(Select-String -LiteralPath $report -SimpleMatch $expect -Quiet)) {throw "Progression failed $load"}
             if (!(Select-String -LiteralPath $report -SimpleMatch "TraitsQA ok=1 reload=$load" -Quiet)) {throw 'Attribute verification failed'}
             Write-Host "TraitsQA PASS reload=$load"
@@ -149,6 +149,8 @@ jobs:
           if (!$mouse -or $mouse.Length -lt 4096) {throw 'No hover capture'}
           Copy-Item -LiteralPath $mouse.FullName -Destination "$pictures\Mysz.png"
           # Fail with a limited diagnostic summary, never publish user logs.
+          $wild=Get-ChildItem "$game\SurvivalStarter\Saved" -Recurse -File -Filter 'Survival.png' | Select-Object -First 1
+          Copy-Item -LiteralPath $wild.FullName -Destination "$pictures\Survival.png"
           function Wait-LanEvent($proc,$logPath,$marker) {
             for($i=0;$i -lt 100;$i++){
               if ((Test-Path $logPath) -and (Select-String -LiteralPath $logPath -SimpleMatch $marker -Quiet)) {Write-Host $marker;return}
@@ -174,9 +176,9 @@ jobs:
             $port=17880+$load
             try {
               $server=Start-Process $exe -ArgumentList (@('/Game/Maps/SurvivalMap?listen',"-port=$port",'-MULTIHOME=127.0.0.1',"-abslog=$hostLog")+$common) -WorkingDirectory (Split-Path $exe) -PassThru
-              Wait-LanEvent $server $hostLog "DZLAN PASS host=1 reload=$load xp=12 level=2 talent=1 attribute=1"
+              Wait-LanEvent $server $hostLog "DZLAN PASS host=1 reload=$load xp=10 level=2 talent=1 attribute=1"
               $client=Start-Process $guestExe -ArgumentList (@("127.0.0.1:$port","-abslog=$peerLog")+$common) -WorkingDirectory (Split-Path $guestExe) -PassThru
-              Wait-LanEvent $client $peerLog "DZLAN PASS host=0 reload=$load xp=30 level=3 talent=1 attribute=1"
+              Wait-LanEvent $client $peerLog "DZLAN PASS host=0 reload=$load xp=20 level=3 talent=1 attribute=1"
               Start-Sleep -Seconds 3
               if ($server.HasExited -or $client.HasExited) {throw 'LAN session closed early'}
               if (!(Select-String -LiteralPath $hostLog -SimpleMatch 'SkillAtlas ready 2048' -Quiet)) {throw 'Art not loaded'}
