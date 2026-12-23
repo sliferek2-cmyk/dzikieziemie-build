@@ -926,7 +926,7 @@ index 066f100..9b15b81 100644
  };
  }
 diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalInventoryComponent.cpp b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalInventoryComponent.cpp
-index 27c891b..28c5f7b 100644
+index 27c891b..e11d48c 100644
 --- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalInventoryComponent.cpp
 +++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalInventoryComponent.cpp
 @@ -277,7 +277,7 @@ void USurvivalInventoryComponent::PracticeHero(int Discipline,int Units)
@@ -936,7 +936,7 @@ index 27c891b..28c5f7b 100644
 -    TrainingMessage=Before!=Training.Level()?FString::Printf(TEXT("Awans na poziom %d   +1 cecha i +1 talent   [Insert]"),Training.Level()):
 -        FString::Printf(TEXT("+%d PD    [Insert] Rozwój"),Gain);
 +    TrainingMessage=Before!=Training.Level()?FString::Printf(TEXT("Awans na poziom %d   +1 punkt postaci   [Insert]"),Training.Level()):
-+        FString::Printf(Discipline==DzHero::Battle?TEXT("+%d PD postaci   [Insert]"):TEXT("+%d praktyki   [Insert]"),Gain);
++        Discipline==DzHero::Battle?FString::Printf(TEXT("+%d PD postaci   [Insert]"),Gain):FString::Printf(TEXT("+%d praktyki   [Insert]"),Gain);
      TrainingUntil=GetWorld()->GetTimeSeconds()+3.;
  }
 diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalLanProfile.h b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalLanProfile.h
