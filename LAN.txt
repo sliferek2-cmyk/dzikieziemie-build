@@ -1,0 +1,16 @@
+DZIKIE ZIEMIE / LAN
+Uruchom LAN-Host.bat na komputerze gospodarza. Pozostaw grę włączoną.
+Na drugim komputerze z tą samą wersją uruchom LAN-Dolacz.bat i wpisz adres IPv4 gospodarza.
+Tryb przeznaczony dla zaufanej sieci lokalnej. Port gry UDP 7777.
+Insert otwiera księgę. PgDn zmienia stronę. [ i ] zmieniają gałąź. End wydaje punkt.
+Porozmawiaj z mentorem w świecie LAN, aby odblokować rozwój.
+
+Host zapisuje postać osobno dla każdego identyfikatora. Wracaj z tej samej instalacji
+do tego samego gospodarza. Plik DZH_LocalIdentity.sav zostaje na urządzeniu gracza.
+Nie udostępniaj nikomu katalogu Saved ani identyfikatora. Rozprowadzaj wyłącznie
+czyste pliki gry bez katalogu Saved. Utrata identyfikatora oznacza nowy profil.
+Host przechowuje dwie generacje DZH_LAN_*.sav. Zrób kopię przed zmianą komputera.
+Synchronizowane są postępy fabularne, receptury, umiejętności, talenty, cechy,
+PD, poziom, wyposażenie i plecak. Stan całego świata i zapis solo to osobne systemy.
+Profil odtwarza się u danego gospodarza, bez konta internetowego. Tryb LAN nie
+zapewnia uwierzytelnienia graczy przez usługę sieciową. Arena treningowa pozostaje solo.
