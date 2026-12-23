@@ -6,12 +6,12 @@ permissions:
   contents: read
 jobs:
   valley:
-    if: github.event.before == 'ccedb27b842f4d56c51042ca082aac02e8824b48'
+    if: github.event.before == '5696f59c023e4fa471a5701b6b23c5f017bc4ead'
     runs-on: [self-hosted, Windows, X64, ue59]
     timeout-minutes: 60
     env:
       UE_ROOT: 'D:\EPIC\UE_5.9'
-      REVISION: 'e2b99d88ac3cf0b39b9abb6e4606b75d9a3611ac'
+      REVISION: 'a7604c91de43dc19767867e78558492679613181'
     steps:
       # Check installed engine before downloading any game code.
       - name: Preflight
@@ -101,10 +101,10 @@ jobs:
           $report = $env:DZ_REPORT
           $log = Join-Path $report 'Valley.log'
           $editor = Join-Path $env:UE_ROOT 'Engine\Binaries\Win64\UnrealEditor-Cmd.exe'
-          & $editor "$env:DZ_PROJECT" -game -DZOrcs -Dolina1000 -DZValleyBattle -UseFixedTimeStep -FPS=25 -windowed -ResX=1280 -ResY=720 -unattended -nop4 -nosplash -nosound -stdout -FullStdOutLogOutput "-abslog=$log"
+          & $editor "$env:DZ_PROJECT" -game -DZOrcs -Dolina1000 -DZValleyBattle -UseFixedTimeStep -FPS=25 -windowed -DZFaceReview -ResX=1920 -ResY=1080 -unattended -nop4 -nosplash -nosound -stdout -FullStdOutLogOutput "-abslog=$log"
           if ($LASTEXITCODE -ne 0) { throw 'Editor failed' }
           foreach ($rank in 0,1,2) {
-            if (!(Select-String -Path $log -SimpleMatch "IronOrc active rank=$rank" -Quiet)) { throw "Missing orc variant $rank" }
+            if (!(Select-String -Path $log -SimpleMatch "SculptOrc active rank=$rank" -Quiet)) { throw "Missing orc variant $rank" }
           }
           $dir = Join-Path (Split-Path -Parent $env:DZ_PROJECT) 'Saved\ValleyBattle'
           if (!(Test-Path $dir)) { throw 'Missing valley capture' }
@@ -112,9 +112,9 @@ jobs:
           $files = @(Get-ChildItem -LiteralPath $dir -Filter 'valley*.png' | Sort-Object Name)
           $index = 0
           foreach ($file in $files) {
-            $part = [math]::Floor($index / 300)
+            $part = [math]::Floor($index / 120)
             $out = Join-Path $env:RUNNER_TEMP ("valley-$env:GITHUB_RUN_ID-$part")
-            if ($index % 300 -eq 0) {
+            if ($index % 120 -eq 0) {
               New-Item -ItemType Directory -Path $out | Out-Null
               "PART$part=$out" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
             }
@@ -173,4 +173,76 @@ jobs:
         with:
           name: valley-frames-5
           path: ${{ env.PART5 }}
+          compression-level: 0
+
+      - name: Upload frame batch 6
+        if: always() && env.PART6 != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: valley-frames-6
+          path: ${{ env.PART6 }}
+          compression-level: 0
+
+      - name: Upload frame batch 7
+        if: always() && env.PART7 != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: valley-frames-7
+          path: ${{ env.PART7 }}
+          compression-level: 0
+
+      - name: Upload frame batch 8
+        if: always() && env.PART8 != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: valley-frames-8
+          path: ${{ env.PART8 }}
+          compression-level: 0
+
+      - name: Upload frame batch 9
+        if: always() && env.PART9 != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: valley-frames-9
+          path: ${{ env.PART9 }}
+          compression-level: 0
+
+      - name: Upload frame batch 10
+        if: always() && env.PART10 != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: valley-frames-10
+          path: ${{ env.PART10 }}
+          compression-level: 0
+
+      - name: Upload frame batch 11
+        if: always() && env.PART11 != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: valley-frames-11
+          path: ${{ env.PART11 }}
+          compression-level: 0
+
+      - name: Upload frame batch 12
+        if: always() && env.PART12 != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: valley-frames-12
+          path: ${{ env.PART12 }}
+          compression-level: 0
+
+      - name: Upload frame batch 13
+        if: always() && env.PART13 != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: valley-frames-13
+          path: ${{ env.PART13 }}
+          compression-level: 0
+
+      - name: Upload frame batch 14
+        if: always() && env.PART14 != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: valley-frames-14
+          path: ${{ env.PART14 }}
           compression-level: 0
