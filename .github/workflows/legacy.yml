@@ -1,0 +1,34 @@
+name: DZ legacy audit
+on:
+  push:
+    branches: [codex/dz-storage-check]
+    paths: [.github/workflows/legacy.yml]
+permissions: {}
+jobs:
+  inventory:
+    runs-on: [self-hosted, Windows, X64, ue59]
+    timeout-minutes: 15
+    steps:
+      - name: Measure project outputs without modifying files
+        shell: powershell
+        run: |
+          # Report aggregate sizes only for project outputs. Skip linked directories.
+          $ErrorActionPreference='Stop'
+          $legacy='D:\DZBuilds\Duel115'
+          if ((Get-Item $legacy).Attributes -band 1024) {throw 'Linked legacy root'}
+          foreach ($item in Get-ChildItem -LiteralPath $legacy -Directory) {
+            if ($item.Attributes -band 1024) {continue}
+            if ($item.Name -match '^(test|previous)-[0-9]+$') {
+              $rev='unknown'
+              $file=Join-Path $item.FullName 'Windows\revision.txt'
+              if (Test-Path $file) {
+                $value=Get-Content $file -First 1
+                if ($value -match '^[a-f0-9]{40}$') {$rev=$value}
+              }
+              $saved=Test-Path "$($item.FullName)\Windows\SurvivalStarter\Saved\SaveGames"
+              Write-Host "$($item.Name) revision $rev saves $saved"
+            }
+          }
+          $changes=git.exe -C "$legacy\src" status --porcelain --untracked-files=no
+          Write-Host "Tracked changes $(@($changes).Count)"
+          git.exe -C "$legacy\src" rev-parse HEAD
