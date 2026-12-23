@@ -1,4 +1,4 @@
-name: DZ storage
+name: DZ Win64
 on:
   push:
     branches: ['codex/valley-battle-ba7d9f4e']
@@ -6,16 +6,82 @@ on:
 permissions:
   contents: read
 jobs:
-  storage:
-    if: github.event.before == '96ab72a4f4fe05edc4de2b4e84919943fd6973d2'
+  package:
+    if: github.event.before == '27af393230a413d54e9ae32cb61f69cd45393c7f'
     runs-on: [self-hosted, Windows, X64, ue59]
+    timeout-minutes: 100
+    env:
+      REVISION: '857af59afe8ad7c0649f961d76c838ac843149f5'
     steps:
-      - shell: powershell
+      - name: Reserve D
+        shell: powershell
         run: |
-          $ErrorActionPreference = 'Stop'
-          $log = Join-Path $env:RUNNER_TEMP "storage-$env:GITHUB_RUN_ID.txt"
-          "STATS=$log" >> $env:GITHUB_ENV
-          function Record([string]$Line) { $Line | Out-File -LiteralPath $log -Append -Encoding utf8 }
+          # Reserve short, unique paths on D and reject redirected directories.
+          $ErrorActionPreference='Stop'
+          $root='D:\DZBuilds\Demo'
+          $key="run-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          $work=Join-Path $root $key
+          $tmp=Join-Path 'D:\DZTemp' $key
+          if((Get-PSDrive D).Free -lt 12GB){throw 'Less than 12 GiB free on D'}
+          foreach($p in 'D:\DZBuilds',$root,'D:\DZTemp','D:\DZCache','D:\DZCache\Zen','D:\DZCache\FileSystem'){
+            [IO.Directory]::CreateDirectory($p) | Out-Null
+            if((Get-Item -LiteralPath $p).Attributes -band 1024){throw "Unexpected link: $p"}
+          }
+          if((Test-Path $work) -or (Test-Path $tmp)){throw 'Run directory already exists'}
+          foreach($p in $work,$tmp){
+            New-Item -ItemType Directory -Path $p | Out-Null
+            Set-Content -LiteralPath "$p\.dz-managed" -Value $env:REVISION -Encoding Ascii
+          }
+          foreach($entry in "DZ_WORK=$work","DZ_TMP=$tmp","TEMP=$tmp","TMP=$tmp",'UE-LocalDataCachePath=D:\DZCache\FileSystem','UE-ZenDataPath=D:\DZCache\Zen'){
+            $entry | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          }
+      - name: Cook and test playable Win64
+        shell: powershell
+        run: |
+          # Compile a fresh reviewed commit outside the retained binary tree.
+          $ErrorActionPreference='Stop'
+          $src="$env:DZ_TMP\src"
+          $engine='D:\EPIC\UE_5.9'
+          $report="$env:DZ_TMP\report"
+          New-Item $report -ItemType Directory | Out-Null
+          "REPORT=$report" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          git init -q $src
+          if($LASTEXITCODE){throw 'init'}
+          git -C $src fetch -q --depth=1 https://github.com/sliferek2-cmyk/vg2_dzikieziemie.git $env:REVISION
+          if($LASTEXITCODE){throw 'fetch'}
+          git -C $src checkout -q --detach FETCH_HEAD
+          if($LASTEXITCODE -or (git -C $src rev-parse HEAD) -ne $env:REVISION){throw 'checkout'}
+          $project="$src\unreal\SurvivalStarter"
+          $p=Start-Process powershell.exe -ArgumentList "-NoProfile -NonInteractive -File $project\Build-Demo8.ps1 -EngineRoot $engine -Archive $env:DZ_WORK" -Wait -PassThru -RedirectStandardOutput "$report\build.log" -RedirectStandardError "$report\error.log"
+          if($p.ExitCode){Get-Content "$report\error.log" -Tail 10;throw 'Build failed'}
+          $game="$env:DZ_WORK\Windows"
+          foreach($file in 'SurvivalStarter.exe','START-Dzikie-Ziemie.bat','SurvivalStarter\Content\IronOrc.dzb','SurvivalStarter\Content\DZRide.bin'){
+            if((Get-Item "$game\$file").Length -lt 1){throw "Missing $file"}
+          }
+          if(!(Get-ChildItem "$game\SurvivalStarter\Content\Paks" -Filter '*.pak')){throw 'Missing PAK'}
+          # Confirm the installed binary can complete combat with all three material sets.
+          $exe="$game\SurvivalStarter\Binaries\Win64\SurvivalStarter.exe"
+          $log="$report\play.log"
+          $probe=Start-Process $exe -WorkingDirectory (Split-Path $exe) -ArgumentList "/Game/Maps/SurvivalMap -Dolina1000 -DZOrcs -DZValleyBattle -dx11 -UseFixedTimeStep -FPS=25 -RenderOffscreen -ResX=960 -ResY=540 -unattended -nop4 -nosplash -abslog=$log" -PassThru
+          if(!$probe.WaitForExit(600000)){$probe.Kill();throw 'Demo timeout'}
+          if($probe.ExitCode){throw 'Demo process failed'}
+          foreach($event in 'ValleyLive START guards=3','M_DZPatinaIron','M_DZPatinaBronze','M_DZPatinaHide','ValleyLive END'){
+            if(!(Select-String -LiteralPath $log -SimpleMatch $event -Quiet)){throw "Missing $event"}
+          }
+          $env:REVISION | Set-Content "$game\REVISION.txt"
+          if(Test-Path "$game\SurvivalStarter\Saved"){Remove-Item -LiteralPath "$game\SurvivalStarter\Saved" -Recurse -Force}
+          Write-Host 'Playable build verified'
+      - uses: actions/upload-artifact@v4
+        if: always() && env.REPORT != ''
+        with:
+          name: package-report
+          path: ${{ env.REPORT }}
+      - name: Rotate after verification
+        if: always() && env.DZ_WORK != '' && env.DZ_TMP != ''
+        shell: powershell
+        env:
+          DZ_RESULT: ${{ job.status }}
+        run: |
           # Refuse to remove unmanaged trees or walk junctions.
           $ErrorActionPreference='Stop'
           function Assert-ManagedTree([string]$Path){
@@ -31,7 +97,7 @@ jobs:
             $old=Join-Path $Root 'Previous'
             if((Test-Path $old) -and !(Test-Path $good)){Assert-ManagedTree $old; [IO.Directory]::Move($old,$good)}
             if(!$Passed){Remove-Item -LiteralPath $Work -Recurse -Force; return}
-            if(!(Test-Path "$Work\unreal\SurvivalStarter\Binaries\Win64\UnrealEditor-SurvivalStarter.dll")){throw 'Missing editor module'}
+            if(!(Test-Path "$Work\Windows\SurvivalStarter.exe")){throw 'Missing editor module'}
             if(Test-Path $good){
               Assert-ManagedTree $good
               if(Test-Path $old){Assert-ManagedTree $old; Remove-Item -LiteralPath $old -Recurse -Force}
@@ -41,107 +107,8 @@ jobs:
             catch {if((Test-Path $old) -and !(Test-Path $good)){[IO.Directory]::Move($old,$good)};throw}
             if(Test-Path $old){Remove-Item -LiteralPath $old -Recurse -Force}
           }
-          
-          # Exercise failure, success, interruption recovery and refusal to overwrite unmanaged data.
-          $case="D:\DZTemp\test-$env:GITHUB_RUN_ID"
-          if(Test-Path $case){throw 'Test already exists'}
-          New-Item $case -ItemType Directory | Out-Null
-          function New-Fixture([string]$Name) {
-            $p="$case\$Name"
-            New-Item "$p\unreal\SurvivalStarter\Binaries\Win64" -ItemType Directory -Force | Out-Null
-            Set-Content "$p\.dz-managed" ('a'*40)
-            Set-Content "$p\unreal\SurvivalStarter\Binaries\Win64\UnrealEditor-SurvivalStarter.dll" $Name
-            Set-Content "$p\label" $Name
-          }
-          New-Fixture Previous
-          New-Fixture fail
-          Publish-Build $case "$case\fail" $false
-          if((Test-Path "$case\fail") -or (Get-Content "$case\LastGood\label") -ne 'Previous'){throw 'Failure recovery'}
-          New-Fixture pass
-          Publish-Build $case "$case\pass" $true
-          if((Test-Path "$case\Previous") -or (Get-Content "$case\LastGood\label") -ne 'pass'){throw 'Rotation error'}
-          New-Item "$case\unmanaged" -ItemType Directory | Out-Null
-          $blocked=$false
-          try{Publish-Build $case "$case\unmanaged" $false}catch{$blocked=$true}
-          if(!$blocked -or !(Test-Path "$case\unmanaged")){throw 'Missing guard'}
-          Remove-Item -LiteralPath $case -Recurse -Force
-          Record 'PASS rollback rotation guard'
-          # Only prune known old detached builds. Protect local source edits, saves, links and unrelated files.
-          $base='D:\DZBuilds\Legacy'
-          $good='D:\DZBuilds\Valley\LastGood'
-          Assert-ManagedTree $good
-          if((Get-Content "$good\.dz-managed") -ne 'd7a7f69b70ce71a1af7401f89c3cca885f4590a8' -or !(Test-Path "$good\unreal\SurvivalStarter\Binaries\Win64\UnrealEditor-SurvivalStarter.dll")){throw 'Latest build not secured'}
-          if((Get-Item $base).Attributes -band 1024){throw 'Unexpected link'}
-          $jobs=@'
-          dz-1b6026a2 163d3123db5264b962198bfc09e373d2ed3315ef 2823582512
-          dz-97719a60 163d3123db5264b962198bfc09e373d2ed3315ef 2950578947
-          dz-6f07dd97 d36e72d2d0297d6bf7b084947359e0ac06503539 2975317289
-          dz-e88bf732 b24c17214cf90fc0b883ad2635394341ec508b8f 2976242850
-          dz-fb2d7eb8 b24c17214cf90fc0b883ad2635394341ec508b8f 2977894154
-          dz-c2778fc4 52d61003c52006bc825077d7cda3dd52ec1c1a54 2863722876
-          dz-925c8391 52d61003c52006bc825077d7cda3dd52ec1c1a54 2990901208
-          dz-ba18b7a3 52d61003c52006bc825077d7cda3dd52ec1c1a54 2992920959
-          dz-f9e3b22e 092f5bb2a1e8d93682d944127e96e0d04077e47d 2995370092
-          dz-c284077c fd63573c11010ce031d8d05996b9eee7177e22c0 2987457041
-          dz-d7539e47 79a5d7561275613ad91f517585ad9d5db8a8f244 3209611377
-          dz-32b2463c 79a5d7561275613ad91f517585ad9d5db8a8f244 3209611378
-          dz-44865cb8 b34aa094d92dfa71cd70e498da2c274d72b10b2d 3300541579
-          dz-e6f507da f67a82cc69e402d523c9c0ccb6c55cc32608b885 3597095048
-          dz-0b630c64 ebf3bb13036724187b8795a0d626c5f3b96c7caf 3615644127
-          dz-b5099563 14979ade5f25ca68a97798ed6ba6ac1b0ffb357c 3610335111
-          dz-8c2152eb ba7d9f4e5e5412958cfa6ac72ea0704b360e6870 3823301351
-          dz-c49f92f1 25f8314f71c1798fc8dbf2adfd9282cea49e078d 3653122122
-          dz-2d15cd48 6fa979a6ff1c51117ebf3b680cfc63aaa2ea26b5 3665925200
-          dz-5df11caf 7ac1ab297e08ba97bf4952b7d0db7f20c1376d8b 3205186326
-          dz-79eef5ff 7ac1ab297e08ba97bf4952b7d0db7f20c1376d8b 3665745454
-          dz-194744dd ea2f3d814d4ede752ae5bad8116d5a9dd495e098 3761872805
-          dz-05600bc8 e64d9af2f4708beee6d2aa2a552b69b31d6e11d3 3667011364
-          dz-2c877ebc 01ca2c6b5a27c983ce8853a8fbbbc5749bbe754f 3674781477
-          dz-7a3e265d e2b99d88ac3cf0b39b9abb6e4606b75d9a3611ac 3674899041
-          dz-3edfc0af a7604c91de43dc19767867e78558492679613181 4139182453
-          dz-722dd2d4 60aed120b6e686cb96b89a7eee19533cb028f2e6 4139790832
-          dz-4e5ab2b2 9c200da9eaa8410d9fb66a9453f983a713fc744e 3387738333
-          dz-443a4242 9c200da9eaa8410d9fb66a9453f983a713fc744e 4142804483
-          dz-6d14b1b5 df4d417fa72421b62da16c7f77f3eebe5a1bb165 4134078187
-          dz-a31cfa9c 97d4494de4e86eacff99b784435b61fbe248b32f 4125838620
-          '@
-          foreach($row in ($jobs -split '\r?\n')){
-            $name,$sha,$size=$row.Split(' ')
-            if($name -cnotmatch '^dz-[0-9a-f]{8}$' -or $name -eq 'dz-091e6fee'){throw 'Invalid target'}
-            $dir=Join-Path $base $name
-            if(!(Test-Path $dir)){Record "MISSING $name";continue}
-            if((Get-Item $dir).Attributes -band 1024 -or (Get-ChildItem -LiteralPath $dir -Recurse -Force -Attributes ReparsePoint | Select-Object -First 1)){throw 'Link'}
-            if((Get-Content "$dir\.git\HEAD" -First 1) -ne $sha -or !(Select-String -LiteralPath "$dir\.git\FETCH_HEAD" -SimpleMatch 'sliferek2-cmyk/vg2_dzikieziemie' -Quiet)){throw 'Unrecognised checkout'}
-            $unreal="$dir\unreal\SurvivalStarter"
-            if((Test-Path "$unreal\Saved\SaveGames") -or (Test-Path "$unreal\Saved\Autosaves\Game")){Record "SAVE $name";continue}
-            $edits=@(git --no-optional-locks -C $dir status --porcelain --untracked-files=normal --ignored)
-            if($LASTEXITCODE -ne 0){throw 'Status failed'}
-            $foreign=@($edits | Where-Object {$_ -notmatch '^(\?\?|!!) unreal/SurvivalStarter/(Binaries|Intermediate|Saved|DerivedDataCache|Content/SurvivalArt|Art/__pycache__)(/|$)'})
-            # Keep the exact modified files and an index of their original revisions.
-            $backup="D:\DZBuilds\LocalChanges\$name"
-            if((Test-Path $backup) -or ($foreign | Where-Object {$_ -notmatch '^( M|\?\?|!!) '})){Record "KEEP $name $foreign";continue}
-            $paths=@(git -c core.quotepath=false -C $dir ls-files --modified --others)
-            if($LASTEXITCODE -ne 0){throw 'Index read failed'}
-            $keep=@($paths | Where-Object {$_ -notmatch '^unreal/SurvivalStarter/(Binaries|Intermediate|Saved|DerivedDataCache|Content/SurvivalArt|Art/__pycache__)/'})
-            if(!$keep.Count -or ($keep | Where-Object {$_ -match '(^/|:|\.\.|\\|")'})){Record "REVIEW $name";continue}
-            if((Test-Path 'D:\DZBuilds\LocalChanges') -and ((Get-Item 'D:\DZBuilds\LocalChanges').Attributes -band 1024)){throw 'Invalid backup path'}
-            [IO.Directory]::CreateDirectory($backup) | Out-Null
-            Set-Content -LiteralPath "$backup\revision.txt" -Value $sha -Encoding Ascii
-            foreach($rel in $keep){
-              $original=Join-Path $dir $rel
-              $copy=Join-Path $backup $rel
-              [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($copy)) | Out-Null
-              Copy-Item -LiteralPath $original -Destination $copy
-              if((Get-FileHash -LiteralPath $original).Hash -ne (Get-FileHash -LiteralPath $copy).Hash){throw 'Backup mismatch'}
-            }
-            Record "BACKUP $name $($keep.Count) $($keep[-1])"
-            Remove-Item -LiteralPath $dir -Recurse -Force
-            Record "PRUNED $name $size"
-          }
-          foreach ($d in 'C','D') { Record "$d $((Get-PSDrive $d).Free)" }
-          exit 0
-      - uses: actions/upload-artifact@v4
-        if: always() && env.STATS != ''
-        with:
-          name: storage
-          path: ${{ env.STATS }}
+          $root='D:\DZBuilds\Demo'
+          $key="run-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          if($env:DZ_WORK -ne "$root\$key" -or $env:DZ_TMP -ne "D:\DZTemp\$key"){throw 'Unexpected run paths'}
+          try {Publish-Build $root $env:DZ_WORK ($env:DZ_RESULT -eq 'success')}
+          finally {Assert-ManagedTree $env:DZ_TMP; Remove-Item -LiteralPath $env:DZ_TMP -Force -Recurse}

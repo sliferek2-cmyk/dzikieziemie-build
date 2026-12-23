@@ -23,6 +23,28 @@ jobs:
           }
           git --version
           if ($LASTEXITCODE -ne 0) { throw 'Git unavailable' }
+      - name: Reserve isolated build and scratch on D
+        shell: powershell
+        run: |
+          # Reserve short, unique paths on D and reject redirected directories.
+          $ErrorActionPreference='Stop'
+          $root='D:\DZBuilds\Valley'
+          $key="run-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          $work=Join-Path $root $key
+          $tmp=Join-Path 'D:\DZTemp' $key
+          if((Get-PSDrive D).Free -lt 12GB){throw 'Less than 12 GiB free on D'}
+          foreach($p in 'D:\DZBuilds',$root,'D:\DZTemp','D:\DZCache','D:\DZCache\Zen','D:\DZCache\FileSystem'){
+            [IO.Directory]::CreateDirectory($p) | Out-Null
+            if((Get-Item -LiteralPath $p).Attributes -band 1024){throw "Unexpected link: $p"}
+          }
+          if((Test-Path $work) -or (Test-Path $tmp)){throw 'Run directory already exists'}
+          foreach($p in $work,$tmp){
+            New-Item -ItemType Directory -Path $p | Out-Null
+            Set-Content -LiteralPath "$p\.dz-managed" -Value $env:REVISION -Encoding Ascii
+          }
+          foreach($entry in "DZ_WORK=$work","DZ_TMP=$tmp","TEMP=$tmp","TMP=$tmp",'UE-LocalDataCachePath=D:\DZCache\FileSystem','UE-ZenDataPath=D:\DZCache\Zen'){
+            $entry | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          }
       # Only explicitly reviewed immutable revisions are accepted.
       - name: Fetch and compile
         shell: powershell
@@ -30,8 +52,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           if ($env:REVISION -notmatch '^[0-9a-fA-F]{40}$') { throw 'Expected full commit SHA' }
           # Keep Unreal intermediate paths below the Windows path limit.
-          $dir = Join-Path $env:USERPROFILE ("dz-" + [guid]::NewGuid().ToString("N").Substring(0,8))
-          New-Item -ItemType Directory -Path $dir | Out-Null
+          $dir = $env:DZ_WORK
           git -C $dir init
           if ($LASTEXITCODE -ne 0) { throw 'Git init failed' }
           git -C $dir fetch --depth=1 https://github.com/sliferek2-cmyk/vg2_dzikieziemie.git $env:REVISION
@@ -49,7 +70,7 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          $report = Join-Path $env:RUNNER_TEMP "dz-report-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          $report = Join-Path $env:DZ_TMP "dz-report-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
           New-Item -ItemType Directory -Path $report | Out-Null
           "DZ_REPORT=$report" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       # The fresh checkout contains procedural art sources, not imported UE packages.
@@ -64,7 +85,7 @@ jobs:
           if (!(Test-Path -LiteralPath $script)) { throw 'Art import script missing' }
           # Material compilation needs rendering enabled in the Python commandlet.
           $editor = Join-Path $env:UE_ROOT 'Engine\Binaries\Win64\UnrealEditor-Cmd.exe'
-          & $editor "$env:DZ_PROJECT" -DZOrcs -run=pythonscript "-script=$script" -AllowCommandletRendering -unattended -nop4 -nosplash -stdout -FullStdOutLogOutput "-abslog=$report\ArtImport.log"
+          & $editor "$env:DZ_PROJECT" "-ZenDataPath=D:\DZCache\Zen" -DZOrcs -run=pythonscript "-script=$script" -AllowCommandletRendering -unattended -nop4 -nosplash -stdout -FullStdOutLogOutput "-abslog=$report\ArtImport.log"
           if ($LASTEXITCODE -ne 0) { throw "Art import process failed: $LASTEXITCODE" }
           if (!(Test-Path -LiteralPath $stamp)) { throw 'Art import success marker missing' }
           $art = Get-Content -LiteralPath $stamp -Raw | ConvertFrom-Json
@@ -82,7 +103,7 @@ jobs:
           $report = $env:DZ_REPORT
           if (!(Test-Path -LiteralPath $script)) { throw 'Equipment import script missing' }
           $editor = Join-Path $env:UE_ROOT 'Engine\Binaries\Win64\UnrealEditor-Cmd.exe'
-          & $editor "$env:DZ_PROJECT" -run=pythonscript "-script=$script" -AllowCommandletRendering -unattended -nop4 -nosplash -stdout -FullStdOutLogOutput "-abslog=$report\EquipmentImport.log"
+          & $editor "$env:DZ_PROJECT" "-ZenDataPath=D:\DZCache\Zen" -run=pythonscript "-script=$script" -AllowCommandletRendering -unattended -nop4 -nosplash -stdout -FullStdOutLogOutput "-abslog=$report\EquipmentImport.log"
           if ($LASTEXITCODE -ne 0) { throw "Equipment import process failed: $LASTEXITCODE" }
           if (!(Test-Path -LiteralPath $stamp)) { throw 'Equipment import success marker missing' }
           $art = Get-Content -LiteralPath $stamp -Raw | ConvertFrom-Json
@@ -101,7 +122,7 @@ jobs:
           $report = $env:DZ_REPORT
           $log = Join-Path $report 'Valley.log'
           $editor = Join-Path $env:UE_ROOT 'Engine\Binaries\Win64\UnrealEditor-Cmd.exe'
-          & $editor "$env:DZ_PROJECT" -game -DZOrcs -Dolina1000 -DZValleyBattle -UseFixedTimeStep -FPS=25 -RenderOffscreen -DeterministicAudio -DZFaceReview -DZKitReview -ResX=1920 -ResY=1080 -unattended -nop4 -nosplash -AudioMixer -stdout -FullStdOutLogOutput "-abslog=$log"
+          & $editor "$env:DZ_PROJECT" "-ZenDataPath=D:\DZCache\Zen" -game -DZOrcs -Dolina1000 -DZValleyBattle -UseFixedTimeStep -FPS=25 -RenderOffscreen -DeterministicAudio -DZFaceReview -DZKitReview -ResX=1920 -ResY=1080 -unattended -nop4 -nosplash -AudioMixer -stdout -FullStdOutLogOutput "-abslog=$log"
           if ($LASTEXITCODE -ne 0) { throw 'Editor failed' }
           foreach ($rank in 0,1,2) {
             if (!(Select-String -Path $log -SimpleMatch "SculptOrc active rank=$rank" -Quiet)) { throw "Missing orc variant $rank" }
@@ -116,7 +137,7 @@ jobs:
           $index = 0
           foreach ($file in $files) {
             $part = [math]::Floor($index / 120)
-            $out = Join-Path $env:RUNNER_TEMP ("valley-$env:GITHUB_RUN_ID-$part")
+            $out = Join-Path $env:DZ_TMP ("valley-$env:GITHUB_RUN_ID-$part")
             if ($index % 120 -eq 0) {
               New-Item -ItemType Directory -Path $out | Out-Null
               "PART$part=$out" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
@@ -249,3 +270,40 @@ jobs:
           name: valley-frames-14
           path: ${{ env.PART14 }}
           compression-level: 0
+
+      - name: Retain last successful build and clean transient files
+        if: always() && env.DZ_WORK != '' && env.DZ_TMP != ''
+        shell: powershell
+        env:
+          DZ_RESULT: ${{ job.status }}
+        run: |
+          # Refuse to remove unmanaged trees or walk junctions.
+          $ErrorActionPreference='Stop'
+          function Assert-ManagedTree([string]$Path){
+            if(!(Test-Path -LiteralPath "$Path\.dz-managed" -PathType Leaf) -or
+              (Get-Content -LiteralPath "$Path\.dz-managed" -First 1) -notmatch '^[a-f0-9]{40}$' -or
+              ((Get-Item -LiteralPath $Path).Attributes -band 1024) -or
+              (Get-ChildItem -LiteralPath $Path -Recurse -Force -Attributes ReparsePoint | Select-Object -First 1)){throw "Not a managed folder: $Path"}
+          }
+          # Stage the new build before retiring the previous successful run.
+          function Publish-Build([string]$Root,[string]$Work,[bool]$Passed){
+            Assert-ManagedTree $Work
+            $good=Join-Path $Root 'LastGood'
+            $old=Join-Path $Root 'Previous'
+            if((Test-Path $old) -and !(Test-Path $good)){Assert-ManagedTree $old; [IO.Directory]::Move($old,$good)}
+            if(!$Passed){Remove-Item -LiteralPath $Work -Recurse -Force; return}
+            if(!(Test-Path "$Work\unreal\SurvivalStarter\Binaries\Win64\UnrealEditor-SurvivalStarter.dll")){throw 'Missing editor module'}
+            if(Test-Path $good){
+              Assert-ManagedTree $good
+              if(Test-Path $old){Assert-ManagedTree $old; Remove-Item -LiteralPath $old -Recurse -Force}
+              [IO.Directory]::Move($good,$old)
+            }
+            try {[IO.Directory]::Move($Work,$good)}
+            catch {if((Test-Path $old) -and !(Test-Path $good)){[IO.Directory]::Move($old,$good)};throw}
+            if(Test-Path $old){Remove-Item -LiteralPath $old -Recurse -Force}
+          }
+          $root='D:\DZBuilds\Valley'
+          $key="run-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          if($env:DZ_WORK -ne "$root\$key" -or $env:DZ_TMP -ne "D:\DZTemp\$key"){throw 'Unexpected run paths'}
+          try {Publish-Build $root $env:DZ_WORK ($env:DZ_RESULT -eq 'success')}
+          finally {Assert-ManagedTree $env:DZ_TMP; Remove-Item -LiteralPath $env:DZ_TMP -Force -Recurse}
