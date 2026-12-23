@@ -6,12 +6,12 @@ permissions:
   contents: read
 jobs:
   valley:
-    if: github.event.before == '43026dac33ed8ba9bef8cf22610c50677cece5e3'
+    if: github.event.before == 'b57be0cbd40312b4dcb145f0aa88e773d3d205da'
     runs-on: [self-hosted, Windows, X64, ue59]
     timeout-minutes: 60
     env:
       UE_ROOT: 'D:\EPIC\UE_5.9'
-      REVISION: 'e64d9af2f4708beee6d2aa2a552b69b31d6e11d3'
+      REVISION: '01ca2c6b5a27c983ce8853a8fbbbc5749bbe754f'
     steps:
       # Check installed engine before downloading any game code.
       - name: Preflight
@@ -104,7 +104,7 @@ jobs:
           & $editor "$env:DZ_PROJECT" -game -DZOrcs -Dolina1000 -DZValleyBattle -UseFixedTimeStep -FPS=25 -windowed -ResX=1280 -ResY=720 -unattended -nop4 -nosplash -nosound -stdout -FullStdOutLogOutput "-abslog=$log"
           if ($LASTEXITCODE -ne 0) { throw 'Editor failed' }
           foreach ($rank in 0,1,2) {
-            if (!(Select-String -Path $log -SimpleMatch "OrcTrial applied rank=$rank" -Quiet)) { throw "Missing orc variant $rank" }
+            if (!(Select-String -Path $log -SimpleMatch "IronOrc active rank=$rank" -Quiet)) { throw "Missing orc variant $rank" }
           }
           $dir = Join-Path (Split-Path -Parent $env:DZ_PROJECT) 'Saved\ValleyBattle'
           if (!(Test-Path $dir)) { throw 'Missing valley capture' }
