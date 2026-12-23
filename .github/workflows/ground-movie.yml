@@ -6,12 +6,12 @@ permissions:
   contents: read
 jobs:
   capture:
-    if: github.event.before == '864834e15357c03480e6b59f6c6645e047acd8c9'
+    if: github.event.before == 'e9191459008d085feb6e5cbb980eb0be07559ac1'
     runs-on: [self-hosted, Windows, X64, ue59]
     timeout-minutes: 60
     env:
       UE_ROOT: 'D:\EPIC\UE_5.9'
-      REVISION: 'ebf3bb13036724187b8795a0d626c5f3b96c7caf'
+      REVISION: '14979ade5f25ca68a97798ed6ba6ac1b0ffb357c'
     steps:
       # Check installed engine before downloading any game code.
       - name: Preflight
@@ -79,7 +79,7 @@ jobs:
           $report = $env:DZ_REPORT
           $log = Join-Path $report 'Movie.log'
           $editor = Join-Path $env:UE_ROOT 'Engine\Binaries\Win64\UnrealEditor-Cmd.exe'
-          & $editor "$env:DZ_PROJECT" -game -DZGroundMovie -windowed -ResX=1280 -ResY=720 -unattended -nop4 -nosplash -nosound -stdout -FullStdOutLogOutput "-abslog=$log"
+          & $editor "$env:DZ_PROJECT" -game -UseFixedTimeStep -FPS=50 -DZGroundMovie -windowed -ResX=1280 -ResY=720 -unattended -nop4 -nosplash -nosound -stdout -FullStdOutLogOutput "-abslog=$log"
           if ($LASTEXITCODE -ne 0) { throw 'Editor failed' }
           $dir = Join-Path (Split-Path -Parent $env:DZ_PROJECT) 'Saved\GroundMovie'
           if (Test-Path -LiteralPath $dir) {
