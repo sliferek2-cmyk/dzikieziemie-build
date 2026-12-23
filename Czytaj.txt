@@ -1,0 +1,42 @@
+DZIKIE ZIEMIE  /  KSIĘGA OCALAŁEGO     •     Prototyp solo UE 5.9
+Baza vg2_dzikieziemie 857af59afe8ad7c0649f961d76c838ac843149f5
+
+HeroWin64.patch zawiera zmiany i testy. Folder work to wycinek źródeł do testów C++.
+Nie zastępuj nim całego repozytorium. Archiwum nie zawiera gotowej gry.
+Na osobnej kopii źródeł wskazanej wersji wykonaj w katalogu głównym repozytorium
+git apply --check ŚCIEŻKA_DO_PLIKU/Bohater.patch
+git apply ŚCIEŻKA_DO_PLIKU/Bohater.patch
+Do gry wymagana jest ponowna kompilacja i pakowanie Win64 przez Build-Demo8.ps1.
+Nie zastępuj ostatniej działającej paczki. Testuj na kopii zapisów.
+W folderze work testy niezależne od silnika uruchamia python tests/HeroIntegration.py
+Wymagany Linux, Python 3, g++ z C++20 i UBSan.
+
+Rozpocznij w Dolinie. Porozmawiaj z mentorem. Zbierz 6 drewna i 6 kory.
+Wykonaj linę. Samo otwarcie okna, chybienie lub nieudana produkcja nie dają PD.
+Insert otwiera i zamyka kartę. Świat nie zatrzymuje się.
+Nawiasy [ oraz ] zmieniają dziedzinę. End wydaje punkt na stałe.
+F5 zapisuje świat. F6 w kreatorze przywraca zapis. Brak automatycznego zapisu.
+Wersja 6 czyta zapis v5, ale starsze demo nie rozumie v6.
+
+Drwalstwo • Kora i popiół • 2 PD za kłodę • wolniejsze narastanie głodu
+Górnictwo • Chłód żyły • 5 PD za odebrany urobek • wolniejsza utrata wody
+Rzemiosło • Oszczędny ruch • 2 PD za udane wykonanie • tańszy sprint
+Walka • Oddech ocalałego • 10 PD za pokonanie wroga • szybsza regeneracja wytrzymałości
+Parametry do testów balansu. PD w dziedzinie do 150. Suma daje poziom.
+Rangi 1–5 przy 10, 30, 60, 100, 150 PD. Każda dodaje 1 punkt procentowy.
+Poziomy 2–7 przy 10, 30, 65, 140, 270, 450 PD. Każdy daje punkt talentu.
+Talent ma dwa stopnie po 5 punktów procentowych. Maksymalna premia 15%.
+Pierwszy stopień od rangi 1. Drugi od rangi 3 i poziomu 4. Sześć punktów na osiem ulepszeń.
+Wiedza z zadań i receptury zachowują własne warunki. Brak nowych progów wyposażenia.
+Arena i piaskownica nie przyznają PD. Prototyp nie synchronizuje postępu w LAN.
+
+Do sprawdzenia na Windows po kompilacji
+1. W Dolinie otwórz kartę przed rozmową i sprawdź wskazówkę mentora.
+2. Odbierz po trzy kłody z dwóch drzew. Oczekiwane 12 PD, poziom 2 i jeden punkt.
+3. Wydaj punkt na drwalstwo. Premia powinna wynosić 6%. Powtórzenie nie zużywa punktu.
+4. Wytwórz trzy liny, zapisz i wczytaj. Oczekiwane 18 PD i zachowana premia.
+5. Sprawdź czytelność polskich znaków i rozkład karty przy 1280×720 i 1920×1080.
+6. Sprawdź wydobycie i walkę w Dolinie oraz brak przyrostu PD na arenie.
+
+Wyniki.txt dokumentuje testy lokalne. Adapter zastępuje klasy silnika.
+Nie uruchomiono Unreal Engine, renderera, kompilacji Win64 ani produkcyjnego zapisu na dysku.
