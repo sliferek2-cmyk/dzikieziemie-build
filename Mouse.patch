@@ -304,7 +304,7 @@ index 88ce681..5de18f6 100644
      std::cout<<"PASS: "<<Frames<<" tree states, purchase guard, captions, icons, edges and bounds\n";
  }
 diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.cpp b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.cpp
-index dd05b0f..024a25b 100644
+index dd05b0f..8e3abc1 100644
 --- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.cpp
 +++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.cpp
 @@ -226,6 +226,10 @@ void ASurvivalCharacter::Tick(float DeltaSeconds)
@@ -420,7 +420,7 @@ index dd05b0f..024a25b 100644
         !Vitals || Vitals->GetVitals().Health<=0.f || !Node->CanContinue(ActiveHarvestTool()) ||
         FindInteractionTarget()!=Node) {
          HeldNode.Reset();
-@@ -2287,26 +2303,92 @@ void ASurvivalCharacter::CheckHeroProgress()
+@@ -2287,26 +2303,91 @@ void ASurvivalCharacter::CheckHeroProgress()
              Inventory->CollectHarvest(TreeNode);
          }
          Inventory->Craft(0,3);
@@ -465,20 +465,20 @@ index dd05b0f..024a25b 100644
 +    }
 +    if(Frame==38 && !Reload)Click(363,679);
 +    if(Frame==40 && !Reload)Click(737,679);
-+    if(Frame==42 && !Reload){
-+        Click(967,679);
-+        SaveWorld();
-+    }
++    if(Frame==42 && !Reload)Click(967,679);
++    // Unreal dispatches queued button events after this tick. Save only confirmed purchases.
++    if(Frame==45 && !Reload && Inventory->HeroStats().Field[3]==1)SaveWorld();
 +    if(Frame==44)SampleTreeMouse(751,583);
 +    if(Frame==46 && !Reload)FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/TEXT("Survival.png"),false,false);
      if(Frame==50){
          const auto& P=Inventory->HeroStats();
 -        const bool TraitsOk=AttributesOpen && P.Attributes[DzHero::Strength]==1 &&
 -            P.Attributes[DzHero::Dexterity]==1 && P.AttributePoints()==0;
+-        UE_LOG(LogTemp,Display,TEXT("TraitsQA ok=%d reload=%d"),int(TraitsOk),int(Reload));
+-        const bool Ok=TraitsOk && SheetVisible() && P.Total()==18 && P.Level()==2 && P.Free()==0 && P.Bonus(DzHero::Wood)==6;
 +        const bool TraitsOk=AttributesOpen==2 && P.Attributes[DzHero::Strength]==1 &&
 +            P.Attributes[DzHero::Dexterity]==1 && P.AttributePoints()==7 && P.Passive()==0 && P.Field[0]==1 && P.Field[1]==1 && P.Field[2]==1 && P.Field[3]==1;
-         UE_LOG(LogTemp,Display,TEXT("TraitsQA ok=%d reload=%d"),int(TraitsOk),int(Reload));
--        const bool Ok=TraitsOk && SheetVisible() && P.Total()==18 && P.Level()==2 && P.Free()==0 && P.Bonus(DzHero::Wood)==6;
++        UE_LOG(LogTemp,Display,TEXT("TraitsQA ok=%d reload=%d chapter=%d ranks=%d,%d,%d,%d free=%d passive=%d"),int(TraitsOk),int(Reload),AttributesOpen,P.Field[0],P.Field[1],P.Field[2],P.Field[3],P.Free(),P.Passive());
 +        const bool Ok=TreeMouseQA && TraitsOk && SheetVisible() && P.Total()==90 && P.Level()==10 && P.Free()==7 && P.Bonus(DzHero::Wood)==6;
          UE_LOG(LogTemp,Display,TEXT("DZHeroQA ok=%d reload=%d xp=%d level=%d wood=%d"),int(Ok),int(Reload),P.Total(),P.Level(),P.Bonus(DzHero::Wood));
          UKismetSystemLibrary::QuitGame(this,PC,EQuitPreference::Quit,false);
@@ -524,7 +524,7 @@ index dd05b0f..024a25b 100644
  bool ASurvivalCharacter::SheetVisible() const
  {
      return HeroSheetOpen && Inventory && Vitals && Vitals->GetVitals().Health>0.f &&
-@@ -2321,12 +2403,15 @@ void ASurvivalCharacter::ToggleHeroSheet()
+@@ -2321,12 +2402,15 @@ void ASurvivalCharacter::ToggleHeroSheet()
      HeroSheetOpen=!HeroSheetOpen;
      if(!SheetVisible()) HeroSheetOpen=false;
      if(!HeroSheetOpen) AttributesOpen=false;
@@ -541,7 +541,7 @@ index dd05b0f..024a25b 100644
  }
  
  /** PgUp previews the three symbols in order, even when the last is locked. */
-@@ -2334,20 +2419,20 @@ void ASurvivalCharacter::InspectHeroNode()
+@@ -2334,20 +2418,20 @@ void ASurvivalCharacter::InspectHeroNode()
  {
      if(!SheetVisible()) return;
      const int Active=HeroPreview<0?DzTree::Next(Inventory->HeroStats(),HeroSelection,AttributesOpen):HeroPreview;
@@ -565,7 +565,7 @@ index dd05b0f..024a25b 100644
      if(SheetVisible()) HeroSelection=(HeroSelection+1)%DzHero::Count;
  }
  
-@@ -2355,14 +2440,37 @@ void ASurvivalCharacter::NextDiscipline()
+@@ -2355,14 +2439,37 @@ void ASurvivalCharacter::NextDiscipline()
  void ASurvivalCharacter::TrainHero()
  {
      if(!SheetVisible() || !DzTree::Current(Inventory->HeroStats(),HeroSelection,AttributesOpen,HeroPreview)) return;
