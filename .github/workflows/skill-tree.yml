@@ -61,12 +61,12 @@ jobs:
           $bundle="$dir\transfer"
           git init -q $bundle
           if ($LASTEXITCODE) {throw 'Transfer initialization failed'}
-          git -C $bundle fetch --quiet --depth=1 https://github.com/sliferek2-cmyk/dzikieziemie-build.git a868229a347303052ded06e0d7f4c01e512a81eb
+          git -C $bundle fetch --quiet --depth=1 https://github.com/sliferek2-cmyk/dzikieziemie-build.git b781165b1b8bc9ad97e38bf220f6b463b74ef271
           if ($LASTEXITCODE) {throw 'Transfer fetch failed'}
           git -C $bundle -c core.autocrlf=false checkout --quiet --detach FETCH_HEAD
           if ($LASTEXITCODE) {throw 'Transfer checkout failed'}
           foreach ($item in 'Tree.patch','LAN.txt') {Copy-Item -LiteralPath "$bundle\$item" -Destination $delivery}
-          if ((Get-FileHash "$delivery\Tree.patch").Hash -ne '729c4d48a2667fe682b195b0a5bb41b20acf4d0f12a6c1671e790246522e7ed0') {throw 'Transfer integrity error'}
+          if ((Get-FileHash "$delivery\Tree.patch").Hash -ne '276bc056d35a892535a4f1904a670efd8c276e4c085678e43360017363e0f217') {throw 'Transfer integrity error'}
           $ini='unreal/SurvivalStarter/Config/DefaultEngine.ini'
           $changed=git -C "$good\src" diff --name-only HEAD
           if ($LASTEXITCODE -or ($changed | Where-Object {$_ -ne $ini})) {throw 'Review other local modifications'}
@@ -98,9 +98,6 @@ jobs:
             throw "Build failed $($proc.ExitCode)"
           }
           $game = Join-Path $out 'Windows'
-          # Generate local UI art before launching the tests.
-          Add-Type -TypeDefinition (Get-Content "$project\Tools\SkillArt.cs" -Raw -Encoding UTF8) -ReferencedAssemblies System.Drawing
-          (New-Object SkillArt).Build("$game\SurvivalStarter\Content\SkillArt.bgra")
           foreach ($file in 'SurvivalStarter.exe','START-Dzikie-Ziemie.bat','SurvivalStarter\Content\IronOrc.dzb','4-Arena.bat','3-Dolina-1km.bat','SurvivalStarter\Content\DZRide.bin','CZYTAJ.txt') {
               if ((Get-Item -LiteralPath (Join-Path $game $file)).Length -le 0) { throw "Empty package file: $file" }
           }
