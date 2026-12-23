@@ -15,7 +15,7 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference='Stop'
-          $revision='abdb47b1d739124642ba88fc5219c1196fa13ec9'
+          $revision='c3f17046d5eaada9a97cf3707104f6e424581e6e'
           $dir='D:\DZBuilds\Duel115'
           $engine='D:\EPIC\UE_5.9'
           $src=Join-Path $dir 'src'
@@ -56,16 +56,20 @@ jobs:
           New-Item -ItemType Directory -Path $screens | Out-Null
           Add-Type -AssemblyName System.Drawing
           $bad=0
-          foreach ($case in 0,1,2,3,4,5,6) {
+          foreach ($case in 0,1,2,3,4,5,6,7,8) {
             $form=$case
             if ($case -gt 3) { $form=$case-3 }
+            if ($case -ge 7) { $form=2 }
             $report=Join-Path $out "duel-$case.log"
             $argsGame=@('/Game/Maps/SurvivalMap','-Dolina1000','-DuelArena','-DZCheck','-DuelQA',"-DuelForm=$form",'-DuelCapture','-DuelRagTest','-UseFixedTimeStep','-FPS=60','-dx11','-RenderOffscreen','-unattended','-nosound','-windowed','-ResX=960','-ResY=540',"-abslog=$report")
             if ($case -gt 3) { $argsGame += '-DuelBowFinish' }
+            if ($case -eq 7) { $argsGame += '-DuelBoxKg=8' }
+            if ($case -eq 8) { $argsGame += '-DuelBoxKg=120' }
             $probe=Start-Process -FilePath $exe -ArgumentList $argsGame -PassThru -WorkingDirectory (Split-Path $exe)
             if (!$probe.WaitForExit(240000)) { $probe.Kill(); throw 'Duel timeout' }
             Get-Content -LiteralPath $report | Where-Object { $_ -match 'DuelQA |Fatal error|Assertion failed|Shader compilation failures' } | Select-Object -Last 25
             if ($probe.ExitCode -ne 0 -or !(Select-String -LiteralPath $report -SimpleMatch 'DuelQA result=PASS' -Quiet)) { $bad+=1; Write-Host "Duel form $form failed" }
+            if ($case -ge 7 -and !(Select-String -LiteralPath $report -SimpleMatch 'moved=1' -Quiet)) { $bad+=1 }
             # Collect only the expected game renders from this new build.
             $hit=Select-String -LiteralPath $report -Pattern 'DuelQA lethal frame=(\d+)' | Select-Object -Last 1
             if (!$hit) { $bad+=1; continue }
