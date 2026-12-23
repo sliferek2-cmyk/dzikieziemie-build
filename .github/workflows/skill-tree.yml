@@ -71,7 +71,7 @@ jobs:
             Copy-Item -LiteralPath "$good\$saved" -Destination "$dir\$saved" -Recurse -Force
           }
           Copy-Item "$good\Windows\Bohater.txt" "$dir\Windows\Bohater.txt"
-          Add-Content "$dir\Windows\Bohater.txt" -Encoding UTF8 -Value 'PgUp wybiera kolejny węzeł do podglądu. End rozwija tylko dostępny stopień. Złoto oznacza zdobyty węzeł, zieleń dostępny, szarość zablokowany.'
+          Add-Content "$dir\Windows\Bohater.txt" -Encoding UTF8 -Value ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('UGdVcCB3eWJpZXJhIGtvbGVqbnkgd8SZemXFgiBkbyBwb2RnbMSFZHUuIEVuZCByb3p3aWphIHR5bGtvIGRvc3TEmXBueSBzdG9waWXFhC4gWsWCb3RvIG96bmFjemEgemRvYnl0eSB3xJl6ZcWCLCB6aWVsZcWEIGRvc3TEmXBueSwgc3phcm/Fm8SHIHphYmxva293YW55Lg==')))
           # Verify every live user save after transfer, without emitting names or identifiers.
           $count=0
           if (Test-Path "$good\$saved") {
@@ -106,3 +106,4 @@ jobs:
             if ((git -C $art rev-parse HEAD) -eq '6f1ffcc7f8e31d60a302aa9f204aec8582f96de4') {Remove-Item -LiteralPath $art -Recurse -Force}
           }
           Write-Host "Free GiB $([math]::Round((Get-PSDrive D).Free/1GB,2))"
+
