@@ -6,12 +6,12 @@ permissions:
   contents: read
 jobs:
   valley:
-    if: github.event.before == '287fb5df56ded5e6d859b8ad229f9bcb9eacac42'
+    if: github.event.before == 'da942d4943bf8a624eaba936dd91f90df46a3bd5'
     runs-on: [self-hosted, Windows, X64, ue59]
     timeout-minutes: 60
     env:
       UE_ROOT: 'D:\EPIC\UE_5.9'
-      REVISION: '60aed120b6e686cb96b89a7eee19533cb028f2e6'
+      REVISION: '9c200da9eaa8410d9fb66a9453f983a713fc744e'
     steps:
       # Check installed engine before downloading any game code.
       - name: Preflight
@@ -101,7 +101,7 @@ jobs:
           $report = $env:DZ_REPORT
           $log = Join-Path $report 'Valley.log'
           $editor = Join-Path $env:UE_ROOT 'Engine\Binaries\Win64\UnrealEditor-Cmd.exe'
-          & $editor "$env:DZ_PROJECT" -game -DZOrcs -Dolina1000 -DZValleyBattle -UseFixedTimeStep -FPS=25 -windowed -DZFaceReview -ResX=1920 -ResY=1080 -unattended -nop4 -nosplash -nosound -stdout -FullStdOutLogOutput "-abslog=$log"
+          & $editor "$env:DZ_PROJECT" -game -DZOrcs -Dolina1000 -DZValleyBattle -UseFixedTimeStep -FPS=25 -windowed -DZFaceReview -ResX=1920 -ResY=1080 -unattended -nop4 -nosplash -AudioMixer -stdout -FullStdOutLogOutput "-abslog=$log"
           if ($LASTEXITCODE -ne 0) { throw 'Editor failed' }
           foreach ($rank in 0,1,2) {
             if (!(Select-String -Path $log -SimpleMatch "SculptOrc active rank=$rank" -Quiet)) { throw "Missing orc variant $rank" }
@@ -109,6 +109,8 @@ jobs:
           $dir = Join-Path (Split-Path -Parent $env:DZ_PROJECT) 'Saved\ValleyBattle'
           if (!(Test-Path $dir)) { throw 'Missing valley capture' }
           Add-Type -AssemblyName System.Drawing
+          $voice = Join-Path $dir 'OrcVoices.pcm'
+          Copy-Item -LiteralPath $voice -Destination $report
           $files = @(Get-ChildItem -LiteralPath $dir -Filter 'valley*.png' | Sort-Object Name)
           $index = 0
           foreach ($file in $files) {
