@@ -6,12 +6,12 @@ permissions:
   contents: read
 jobs:
   capture:
-    if: github.event.before == '26d403137942429434cf01a35ec907e2c3cc61b9'
+    if: github.event.before == '864834e15357c03480e6b59f6c6645e047acd8c9'
     runs-on: [self-hosted, Windows, X64, ue59]
     timeout-minutes: 60
     env:
       UE_ROOT: 'D:\EPIC\UE_5.9'
-      REVISION: 'f67a82cc69e402d523c9c0ccb6c55cc32608b885'
+      REVISION: 'ebf3bb13036724187b8795a0d626c5f3b96c7caf'
     steps:
       # Check installed engine before downloading any game code.
       - name: Preflight
@@ -97,7 +97,14 @@ jobs:
             & $ff.Source -v error -framerate 25 -i "$dir\take%04d.png" -vf "setpts=2*PTS,format=yuv420p" -c:v libx264 -crf 17 -movflags +faststart "$report\DZ-Ground.mp4"
             if ($LASTEXITCODE -ne 0) { Copy-Item -LiteralPath $dir -Destination $report -Recurse }
           } else {
-            Copy-Item -LiteralPath $dir -Destination $report -Recurse
+            # Compress a transfer copy on Windows when the runner has no FFmpeg.
+            Add-Type -AssemblyName System.Drawing
+            $shots = New-Item -ItemType Directory -Path (Join-Path $report 'GroundMovie')
+            Get-ChildItem -LiteralPath $dir -Filter 'take*.png' | ForEach-Object {
+              $img = [System.Drawing.Image]::FromFile($_.FullName)
+              try { $img.Save((Join-Path $shots.FullName ($_.BaseName + '.jpg')), [System.Drawing.Imaging.ImageFormat]::Jpeg) }
+              finally { $img.Dispose() }
+            }
           }
       # Preserve diagnostic reports even when tests fail.
       - name: Upload automation report
