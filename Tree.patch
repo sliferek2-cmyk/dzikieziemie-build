@@ -1,0 +1,756 @@
+diff --git a/tests/EngineAdapter.inc b/tests/EngineAdapter.inc
+index 3e1cfeb..839c0a2 100644
+--- a/tests/EngineAdapter.inc
++++ b/tests/EngineAdapter.inc
+@@ -1,5 +1,6 @@
+ /** Minimal engine interfaces for headless tests. No rendering, asset loading or UE reflection. */
+ #include "SurvivalHero.h"
++#include "SurvivalTreeChoice.h"
+ #include <cassert>
+ #include <cstdio>
+ #include <string>
+@@ -58,14 +59,14 @@ struct USurvivalVitalsComponent {
+ /** Test actor with toggles for blocked inputs. */
+ struct ASurvivalCharacter {
+     bool HeroSheetOpen=false,MenuVisible=false,bStartingStyle=false,bBuildMode=false,bInventoryOpen=false,bJournalOpen=false,AttributesOpen=false,LanBound=false;
+-    int HeroSelection=0,Mode=0;
++    int HeroSelection=0,Mode=0,HeroPreview=-1;
+     USurvivalInventoryComponent* Inventory{};
+     USurvivalVitalsComponent* Vitals{};
+     int GetNetMode() const{return Mode;}
+     bool HasAuthority() const{return Mode!=1;}
+     void ServerTrainHero(int,bool,int){assert(false);}
+     bool SheetVisible() const;
+-    void ToggleAttributes();void ToggleHeroSheet();void PreviousDiscipline();void NextDiscipline();void TrainHero();
++    void InspectHeroNode();void ToggleAttributes();void ToggleHeroSheet();void PreviousDiscipline();void NextDiscipline();void TrainHero();
+ };
+ /** Record every HUD label for the integrated character test. */
+ struct ASurvivalHUD {
+@@ -73,6 +74,7 @@ struct ASurvivalHUD {
+     void DrawRect(FLinearColor,float,float,float,float){}
+     void DrawText(const FString& S,FLinearColor,float,float,void*,float){Labels+=S;}
+     void DrawAttributeTree(const ASurvivalCharacter&,float,float,float);
++    bool DrawSkillAtlas(const ASurvivalCharacter&){return false;}
+     void DrawHeroSheet(const ASurvivalCharacter&);
+ };
+ 
+@@ -94,6 +96,8 @@ int main(){
+     C.bInventoryOpen=true; C.TrainHero();assert(I.Training.Free()==1);
+     C.bInventoryOpen=false; H.Labels.clear();H.DrawHeroSheet(C);
+     assert(H.Labels.find("END")!=std::string::npos);
++    C.InspectHeroNode();assert(C.HeroPreview==2);C.TrainHero();assert(I.Training.Free()==1);
++    C.InspectHeroNode();assert(C.HeroPreview==0);C.InspectHeroNode();assert(C.HeroPreview==1);
+     C.TrainHero();C.TrainHero();assert(I.Training.Bonus(0)==6 && I.Training.Free()==0);
+     V.AdvanceVitals(12.f,false);assert(std::abs(V.Vitals.Hunger-99.06f)<.001f);
+     assert(V.Vitals.Thirst==98.5f && V.OnVitalsUpdated.N==1);
+diff --git a/tests/HeroIntegration.py b/tests/HeroIntegration.py
+index fc0bebc..bb81d2f 100644
+--- a/tests/HeroIntegration.py
++++ b/tests/HeroIntegration.py
+@@ -26,7 +26,7 @@ def main():
+             section("VitalsComponent", "float USurvivalVitalsComponent::Bounded", "/** Applies finite"),
+             section("HUD", "namespace DzHeroPanel"),
+         ]), encoding="utf-8")
+-        for source in [ROOT / "tests/HeroTests.cpp", ROOT / "tests/LanProfiles.cpp", cpp]:
++        for source in [ROOT / "tests/HeroTests.cpp", ROOT / "tests/LanProfiles.cpp", ROOT / "tests/TreeTests.cpp", cpp]:
+             output = path / source.stem
+             subprocess.run(["g++", "-std=c++20", "-Wall", "-Wextra", "-Werror",
+                             "-fsanitize=undefined", "-fno-sanitize-recover=all",
+diff --git a/tests/TreeTests.cpp b/tests/TreeTests.cpp
+new file mode 100644
+index 0000000..5a036eb
+--- /dev/null
++++ b/tests/TreeTests.cpp
+@@ -0,0 +1,60 @@
++/** Test the production chart layout without requiring an Unreal graphics device. */
++#include <cassert>
++#include <cstdio>
++#include <string>
++#include <iostream>
++#define TEXT(x) x
++using TCHAR=char;
++struct FLinearColor {
++    FLinearColor(float,float,float,float=1){}
++    static const FLinearColor White;
++};
++const FLinearColor FLinearColor::White(1,1,1);
++struct FString:std::string {
++    using std::string::string;
++    /** Preserve production text formatting for label assertions. */
++    template<class... T> static FString Printf(const char* F,T... Args){
++        char B[512];std::snprintf(B,sizeof B,F,Args...);return B;
++    }
++};
++#include "SurvivalTreeView.h"
++/** Record geometry and enforce design-space bounds on every traversal. */
++struct Probe {
++    int lines=0,nodes=0,labels=0;
++    bool art=false;
++    void Backdrop(){art=true;}
++    void Icon(int I,float X,float Y,float S,FLinearColor){
++        assert(I>=0 && I<30 && X>=S/2 && X+S/2<=1600 && Y>=S/2 && Y+S/2<=900);
++        if(I<24 && S>35)++nodes;
++    }
++    void Bar(float X,float Y,float W,float H,FLinearColor){assert(X>=0 && Y>=0 && X+W<=1600 && Y+H<=900);}
++    void Line(float,float,float,float,FLinearColor,float){++lines;}
++    void Text(const FString& S,float X,float Y,float Size,FLinearColor,int=0,int=0,float=0){
++        assert(!S.empty() && X>=0 && X<=1600 && Y>=0 && Y+Size<=900);++labels;
++    }
++};
++/** All combinations of page, branch, inspected tier and starting knowledge. */
++int main(){
++    SurvivalStory::Model Story;
++    SurvivalInventory::Model Pack;
++    Story.Begin();
++    DzHero::Progress P;
++    int Frames=0;
++    for(int Phase=0;Phase<3;Phase++){
++        if(Phase==1){Story.Talk(Pack);P.Practice[0]=10;}
++        if(Phase==2){P.Practice[0]=150;assert(P.Train(0) && P.Train(0));}
++        for(bool Traits:{false,true})for(int I=0;I<4;I++)for(int J=-1;J<3;J++){
++            DzTree::Page Page{P,Story,I,Traits,J};
++            Probe B;DzTree::Render(B,Page);
++            assert(B.art && B.nodes==15 && B.lines==72 && B.labels>=23);
++            assert(Page.Focus()>=0 && Page.Focus()<3);
++            assert(Page.Points()==(Traits?P.AttributePoints():P.Free()));
++            assert(DzTree::Current(P,I,Traits,J)==(J<0 || J==DzTree::Next(P,I,Traits)));
++            if(!Phase)assert(!Page.Ready());
++            if(Phase==1 && !Traits && I==0) assert(Page.Ready()==(J==-1 || J==1));
++            if(Phase==2 && !Traits && I==0) assert(!Page.Ready() && Page.Hint().find("znasz")!=std::string::npos);
++            ++Frames;
++        }
++    }
++    std::cout<<"PASS: "<<Frames<<" tree states, purchase guard, captions, icons, edges and bounds\n";
++}
+diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.cpp b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.cpp
+index 7547c2d..dd05b0f 100644
+--- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.cpp
++++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.cpp
+@@ -1,4 +1,5 @@
+ #include "SurvivalCharacter.h"
++#include "SurvivalTreeChoice.h"
+ #include "SurvivalValleyModel.h"
+ #include "SurvivalPanel.h"
+ #include "SurvivalStationModel.h"
+@@ -155,6 +156,7 @@ void ASurvivalCharacter::EnterWorld()
+ void ASurvivalCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
+ {
+     Super::SetupPlayerInputComponent(PlayerInputComponent);
++    PlayerInputComponent->BindKey(EKeys::PageUp,IE_Pressed,this,&ASurvivalCharacter::InspectHeroNode);
+     PlayerInputComponent->BindKey(EKeys::PageDown,IE_Pressed,this,&ASurvivalCharacter::ToggleAttributes);
+     PlayerInputComponent->BindKey(EKeys::Insert,IE_Pressed,this,&ASurvivalCharacter::ToggleHeroSheet);
+     PlayerInputComponent->BindKey(EKeys::LeftBracket,IE_Pressed,this,&ASurvivalCharacter::PreviousDiscipline);
+@@ -2315,6 +2317,7 @@ bool ASurvivalCharacter::SheetVisible() const
+ /** A rejected open request must not unexpectedly surface later. */
+ void ASurvivalCharacter::ToggleHeroSheet()
+ {
++    HeroPreview=-1;
+     HeroSheetOpen=!HeroSheetOpen;
+     if(!SheetVisible()) HeroSheetOpen=false;
+     if(!HeroSheetOpen) AttributesOpen=false;
+@@ -2323,25 +2326,36 @@ void ASurvivalCharacter::ToggleHeroSheet()
+ /** Preserve the selected row while paging. */
+ void ASurvivalCharacter::ToggleAttributes()
+ {
+-    if(SheetVisible()) AttributesOpen=!AttributesOpen;
++    if(SheetVisible()){AttributesOpen=!AttributesOpen;HeroPreview=-1;}
++}
++
++/** PgUp previews the three symbols in order, even when the last is locked. */
++void ASurvivalCharacter::InspectHeroNode()
++{
++    if(!SheetVisible()) return;
++    const int Active=HeroPreview<0?DzTree::Next(Inventory->HeroStats(),HeroSelection,AttributesOpen):HeroPreview;
++    HeroPreview=(Active+1)%3;
+ }
+ 
+ /** Wrap around at the beginning of the skill list. */
+ void ASurvivalCharacter::PreviousDiscipline()
+ {
++    if(SheetVisible()) HeroPreview=-1;
+     if(SheetVisible()) HeroSelection=(HeroSelection+DzHero::Count-1)%DzHero::Count;
+ }
+ 
+ /** Wrap around at the end of the skill list. */
+ void ASurvivalCharacter::NextDiscipline()
+ {
++    if(SheetVisible()) HeroPreview=-1;
+     if(SheetVisible()) HeroSelection=(HeroSelection+1)%DzHero::Count;
+ }
+ 
+ /** Only an active story character can spend a point. */
+ void ASurvivalCharacter::TrainHero()
+ {
+-    if(!SheetVisible()) return;
++    if(!SheetVisible() || !DzTree::Current(Inventory->HeroStats(),HeroSelection,AttributesOpen,HeroPreview)) return;
++    HeroPreview=-1;
+     if(GetNetMode()!=NM_Standalone){
+         const auto& P=Inventory->HeroStats();
+         ServerTrainHero(HeroSelection,AttributesOpen,AttributesOpen?P.Attributes[HeroSelection]:P.Talents[HeroSelection]);
+diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.h b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.h
+index eee1100..4e4ed2b 100644
+--- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.h
++++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.h
+@@ -248,6 +248,9 @@ private:
+     void ToggleAttributes();
+     bool AttributesOpen=false;
+     bool HeroSheetOpen=false;
++    /** Cycle through practice, trained and locked nodes without spending a point. */
++    void InspectHeroNode();
++    int32 HeroPreview=-1;
+     int32 HeroSelection=0;
+     bool bStartingStyle=false;
+     bool bStylePaused=false;
+diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalHUD.cpp b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalHUD.cpp
+index 81cde16..eed1dcb 100644
+--- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalHUD.cpp
++++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalHUD.cpp
+@@ -1,4 +1,5 @@
+ #include "SurvivalHUD.h"
++#include "SurvivalTreeView.h"
+ #include "SurvivalBrood.h"
+ #include "Engine/World.h"
+ #include "Misc/FileHelper.h"
+@@ -845,6 +846,85 @@ void ASurvivalHUD::DrawDuel(const ASurvivalCharacter& Hero)
+     }
+ }
+ 
++namespace DzTree {
++/** Map the artboard into any aspect ratio without cropping or stretching. */
++struct CanvasBrush {
++    ASurvivalHUD& HUD;
++    UTexture2D* Atlas;
++    const uint8* Advances;
++    float X,Y,S;
++    /** UVs are given in atlas pixels, screen coordinates in design pixels. */
++    void Blit(float U,float V,float W,float H,float A,float B,float Width,float Height,FLinearColor Color){
++        HUD.DrawTexture(Atlas,X+A*S,Y+B*S,Width*S,Height*S,U/2048.f,V/2048.f,W/2048.f,H/2048.f,Color,BLEND_Translucent);
++    }
++    /** Fill a whole 16:9 artboard, excluding the icon rows. */
++    void Backdrop(){Blit(.5f,.5f,1599,899,0,0,1600,900,FLinearColor::White);}
++    /** Center one of the thirty vector stamps at its target socket. */
++    void Icon(int ID,float A,float B,float Size,FLinearColor Color){
++        Blit(128*(ID%16)+1,901+128*(ID/16),126,126,A-Size*.5f,B-Size*.5f,Size,Size,Color);
++    }
++    /** Draw a progress bar or separator. */
++    void Bar(float A,float B,float W,float H,FLinearColor Color){
++        HUD.DrawRect(Color,X+A*S,Y+B*S,W*S,H*S);
++    }
++    /** Connect two nodes with a stroke of consistent visual weight. */
++    void Line(float A,float B,float C,float D,FLinearColor Color,float Weight){
++        HUD.DrawLine(X+A*S,Y+B*S,X+C*S,Y+D*S,Color,Weight*S);
++    }
++    /** The offline font atlas maps ASCII, Polish diacritics and menu punctuation. */
++    static int Glyph(TCHAR Letter){
++        if(Letter>=32 && Letter<=126) return int(Letter)-32;
++        const TCHAR* Extra=TEXT("ąćęłńóśźżĄĆĘŁŃÓŚŹŻ•—–−");
++        for(int I=0;Extra[I];++I) if(Extra[I]==Letter) return 95+I;
++        return 31;
++    }
++    /** Measure before drawing bounded labels. Justification is left, center or right. */
++    void Text(const FString& Label,float A,float B,float Size,FLinearColor Color,int Face=0,int Align=0,float Limit=0){
++        float Width=0;
++        for(int I=0;I<Label.Len();++I)Width+=Advances[128*Face+Glyph(Label[I])]*.5f;
++        float Scale=Size/34.f;
++        if(Limit>0 && Width*Scale>Limit) Scale=Limit/Width;
++        float Start=A-Align*.5f*Width*Scale;
++        for(int I=0;I<Label.Len();++I){
++            const int G=Glyph(Label[I]);
++            if(G)Blit(50*(G%32)+.5f,1430+238*Face+56*(G/32)+.5f,49,55,
++                Start-2*Scale,B,49*Scale,55*Scale,Color);
++            Start+=Advances[128*Face+G]*.5f*Scale;
++        }
++    }
++};
++}
++
++/** Validate the locally generated raw texture before exposing any UVs to the runtime. */
++bool ASurvivalHUD::LoadSkillAtlas()
++{
++    if(SkillAtlasAttempted) return SkillAtlas!=nullptr;
++    SkillAtlasAttempted=true;
++    TArray<uint8> Raw;
++    if(!FFileHelper::LoadFileToArray(Raw,*(FPaths::ProjectContentDir()/TEXT("SkillArt.bgra"))) || Raw.Num()!=2048*2048*4) return false;
++    FMemory::Memcpy(SkillWidths,Raw.GetData()+Raw.Num()-256,256);
++    SkillAtlas=UTexture2D::CreateTransient(2048,2048,PF_B8G8R8A8,NAME_None,TConstArrayView64<uint8>(Raw.GetData(),Raw.Num()));
++    if(!SkillAtlas)return false;
++    SkillAtlas->NeverStream=true;
++    SkillAtlas->SRGB=true;
++    SkillAtlas->Filter=TF_Bilinear;
++    SkillAtlas->UpdateResource();
++    UE_LOG(LogTemp,Display,TEXT("SkillAtlas ready 2048"));
++    return true;
++}
++
++/** Compose from owner data only, leaving the replicated state untouched. */
++bool ASurvivalHUD::DrawSkillAtlas(const ASurvivalCharacter& Player)
++{
++    if(!LoadSkillAtlas())return false;
++    const float S=FMath::Min(Canvas->SizeX/1600.f,Canvas->SizeY/900.f);
++    DrawRect(FLinearColor(.006f,.009f,.011f,.94f),0,0,Canvas->SizeX,Canvas->SizeY);
++    DzTree::CanvasBrush B{*this,SkillAtlas.Get(),SkillWidths,(Canvas->SizeX-1600*S)*.5f,(Canvas->SizeY-900*S)*.5f,S};
++    const DzTree::Page Page{Player.Inventory->HeroStats(),Player.Inventory->GetStory(),Player.HeroSelection,Player.AttributesOpen,Player.HeroPreview};
++    DzTree::Render(B,Page);
++    return true;
++}
++
+ namespace DzHeroPanel {
+ /** Polish text is kept out of the platform-independent checkpoint model. */
+ struct Entry {const TCHAR* Name; const TCHAR* Talent; const TCHAR* Gain; const TCHAR* Effect;};
+@@ -873,6 +953,7 @@ static FString Hint(const DzHero::Progress& P,int I,const SurvivalStory::Model&
+ /** Draw a charcoal and tarnished brass field ledger at the viewport's limiting scale. */
+ void ASurvivalHUD::DrawHeroSheet(const ASurvivalCharacter& Player)
+ {
++    if(DrawSkillAtlas(Player)) return;
+     const auto& P=Player.Inventory->HeroStats();
+     const auto& Story=Player.Inventory->GetStory();
+     const int Selected=Player.HeroSelection;
+diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalHUD.h b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalHUD.h
+index 5d39195..526bf7d 100644
+--- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalHUD.h
++++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalHUD.h
+@@ -16,6 +16,14 @@ class SURVIVALSTARTER_API ASurvivalHUD : public AHUD
+ public:
+     UPROPERTY(Transient) TObjectPtr<UTexture2D> IconSheet;
+     int32 LoadedFinish=-1;
++    /** One cached BGRA texture for the tree, sockets, symbols and both alphabets. */
++    UPROPERTY(Transient) TObjectPtr<UTexture2D> SkillAtlas;
++    uint8 SkillWidths[256]{};
++    bool SkillAtlasAttempted=false;
++    /** Use the compact text view if an older game package has no atlas. */
++    bool DrawSkillAtlas(const ASurvivalCharacter& Player);
++    /** Cache the offline-generated atlas once per HUD lifetime. */
++    bool LoadSkillAtlas();
+     /** Renders labeled survival bars and input hints. */
+     virtual void DrawHUD() override;
+     /** Render training, derived rates and the selected talent. */
+diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalTreeChoice.h b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalTreeChoice.h
+new file mode 100644
+index 0000000..1ae8d84
+--- /dev/null
++++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalTreeChoice.h
+@@ -0,0 +1,26 @@
++#pragma once
++#include "SurvivalHero.h"
++
++/** Projection shared by the purchase guard, inspection controls and HUD. */
++namespace DzTree {
++/** Slot zero on the skills page is practice, followed by two purchased talents. */
++inline int Next(const DzHero::Progress& P,int I,bool Traits){
++    const int N=Traits?P.Attributes[I]:P.Talents[I]+1;
++    return N>2?2:N;
++}
++/** Inspecting another tier cannot accidentally purchase the currently offered tier. */
++inline bool Current(const DzHero::Progress& P,int I,bool Traits,int Preview){
++    return Preview<0 || Preview==Next(P,I,Traits);
++}
++/** Three positions per branch with an explicit practice node for each trade. */
++inline int Owned(const DzHero::Progress& P,int I,bool Traits,const SurvivalStory::Model& Story){
++    if(Traits) return P.Attributes[I];
++    return DzHero::Discovered(I,Story)?1+P.Talents[I]:0;
++}
++/** Show only actions authorized by both knowledge and the available point budget. */
++inline bool Available(const DzHero::Progress& P,int I,bool Traits,const SurvivalStory::Model& Story){
++    if(!DzHero::Discovered(Traits?int(DzHero::Wood):I,Story)) return false;
++    if(!Traits) return P.Eligible(I);
++    return P.AttributePoints()>0 && P.Required(I)>0 && P.Level()>=P.Required(I);
++}
++}
+diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalTreeView.h b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalTreeView.h
+new file mode 100644
+index 0000000..6d86a22
+--- /dev/null
++++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalTreeView.h
+@@ -0,0 +1,193 @@
++#pragma once
++#include "SurvivalTreeChoice.h"
++
++/** Layout in virtual 1600 by 900 coordinates. All text is live and draws from the same model as End. */
++namespace DzTree {
++struct Point {float X,Y;};
++constexpr Point Nodes[4][3]={
++    {{274,624},{188,502},{145,359}},
++    {{449,562},{389,426},{375,275}},
++    {{651,562},{711,426},{725,275}},
++    {{826,624},{912,502},{955,359}}
++};
++struct Lore {const TCHAR* Name; const TCHAR* NodesText[3]; const TCHAR* First; const TCHAR* Second;};
++static const Lore Book[]={
++    {TEXT("Drwalstwo"),{TEXT("Ślad siekiery"),TEXT("Kora i popiół"),TEXT("Ogień pod korą")},TEXT("Gdy ogień przygasa, nawet kora"),TEXT("może dać siłę do marszu.")},
++    {TEXT("Górnictwo"),{TEXT("Pęknięcie skały"),TEXT("Chłód żyły"),TEXT("Serce lodowca")},TEXT("Pod warstwą czarnej skały"),TEXT("kryje się wilgoć dawnych zim.")},
++    {TEXT("Rzemiosło"),{TEXT("Pierwsze żelazo"),TEXT("Oszczędny ruch"),TEXT("Rytm kowadła")},TEXT("Młot uczy, kiedy oszczędzić siły."),TEXT("Ta lekcja przydaje się w ucieczce.")},
++    {TEXT("Walka"),{TEXT("Straż przy ogniu"),TEXT("Oddech ocalałego"),TEXT("Pośród poległych")},TEXT("Kiedy cichną ostrza, pierwszy"),TEXT("oddech należy do żywych.")},
++    {TEXT("Siła"),{TEXT("Ciężar ostrza"),TEXT("Żelazny chwyt"),TEXT("Ostatni cios")},TEXT("Krew na rękojeści przypomina,"),TEXT("że kolejny cios może być ostatni.")},
++    {TEXT("Zręczność"),{TEXT("Cięciwa"),TEXT("Lot kruka"),TEXT("Cisza przed świtem")},TEXT("Gdy las milknie, nie wypuszczaj"),TEXT("strzały na ostatnim oddechu.")},
++    {TEXT("Wytrzymałość"),{TEXT("Upór serca"),TEXT("Głęboki oddech"),TEXT("Głód nie ma twarzy")},TEXT("Pusty bukłak nie zwalnia cię"),TEXT("z nocnej warty.")},
++    {TEXT("Inteligencja"),{TEXT("Stary zapis"),TEXT("Próba ognia"),TEXT("Wiedza z popiołów")},TEXT("Z lektury cudzych błędów"),TEXT("rodzi się twoja przewaga.")}
++};
++/** The selection and its progression requirements calculated once per frame. */
++struct Page {
++    const DzHero::Progress& P;
++    const SurvivalStory::Model& Story;
++    int I;
++    bool Traits;
++    int Preview;
++    /** Resolve the default selection to the next tier or the final owned tier. */
++    int Focus() const {return Preview<0?Next(P,I,Traits):Preview;}
++    /** Get the chapter offset in the illustrated book. */
++    int Entry(int Row) const {return Row+(Traits?4:0);}
++    /** Return the displayed number of unspent points. */
++    int Points() const {return Traits?P.AttributePoints():P.Free();}
++    /** Use the real gate, not the mere availability of a point. */
++    bool Ready() const {return Available(P,I,Traits,Story) && Focus()==Next(P,I,Traits);}
++    /** Describe the next step for the selected symbol. */
++    FString Hint() const {
++        if(!DzHero::Discovered(Traits?int(DzHero::Wood):I,Story))
++            return !Traits && I==DzHero::Craft?TEXT("Zbierz 6 drewna i 6 kory dla mentora."):TEXT("Porozmawiaj z mentorem.");
++        if(Focus()<Owned(P,I,Traits,Story)) return TEXT("Ten węzeł już znasz.");
++        if(Focus()>Next(P,I,Traits))return TEXT("Najpierw poznaj poprzedni węzeł.");
++        if(Ready())return TEXT("END    •    Wydaj 1 punkt na stałe");
++        if(Traits && P.Level()<P.Required(I))return FString::Printf(TEXT("Wymagany poziom %d."),P.Required(I));
++        if(!Traits && Focus()==1 && P.Rank(I)<1)return TEXT("Zdobądź rangę 1 w tej dziedzinie.");
++        if(!Traits && Focus()==2 && (P.Rank(I)<3 || P.Level()<4))return TEXT("Wymagane ranga 3 i poziom 4.");
++        return P.Level()==7?TEXT("Brak wolnych punktów."):TEXT("Kolejny punkt po awansie.");
++    }
++    /** Show the selected tier's cumulative bonus with no stacking of previous tiers. */
++    FString Effect() const {
++        const int Tier=Focus()+1;
++        if(Traits){
++            if(I==0)return FString::Printf(TEXT("+%d%% obrażeń w zwarciu"),4*Tier);
++            if(I==1)return FString::Printf(TEXT("+%d%% obrażeń pocisków"),4*Tier);
++            if(I==2)return FString::Printf(TEXT("Koszt sprintu mniejszy o %d%%"),4*Tier);
++            return FString::Printf(TEXT("+%d PD za wytworzenie przedmiotu"),Tier);
++        }
++        const int Value=P.Rank(I)+5*Focus();
++        if(I==0)return FString::Printf(TEXT("Głód narasta o %d%% wolniej"),Value);
++        if(I==1)return FString::Printf(TEXT("Utrata wody mniejsza o %d%%"),Value);
++        if(I==2)return FString::Printf(TEXT("Koszt sprintu mniejszy o %d%%"),Value);
++        return FString::Printf(TEXT("Regeneracja energii +%d%%"),Value);
++    }
++    /** Mastery can have a conditional effect beyond its permanent bonus. */
++    FString Detail() const {
++        if(Traits){
++            if(Focus()<2)return TEXT("Premia rośnie wraz ze stopniem.");
++            const TCHAR* Master[]={TEXT("Do 35 pkt zdrowia łącznie +20%."),TEXT("Od 70 pkt energii łącznie +20%."),TEXT("Głód i susza zabierają 1,5 PŻ/s."),TEXT("Złoże daje 7 PD zamiast 5.")};
++            return Master[I];
++        }
++        const TCHAR* Action[]={TEXT("kłodę"),TEXT("urobek"),TEXT("wykonanie przedmiotu"),TEXT("pokonanego wroga")};
++        return FString::Printf(TEXT("+%d PD za %s"),P.RewardFor(I,1),Action[I]);
++    }
++};
++static const FLinearColor Gold(.94f,.62f,.255f),Bone(.95f,.89f,.73f),Dim(.52f,.61f,.59f),
++    Patina(.35f,.86f,.69f),Shadow(.017f,.027f,.032f),Wire(.24f,.30f,.29f),Rust(.82f,.40f,.17f);
++
++/** Draw the chapter heading, XP and the two independent point budgets. */
++template<class Brush> void Top(Brush& B,const Page& V){
++    B.Icon(20,84,66,79,Gold);
++    B.Text(V.Traits?TEXT("Blizny Ocalałego"):TEXT("Księga Ocalałego"),137,34,40,Bone,1,0,490);
++    B.Text(V.Traits?TEXT("CECHY    /    II"):TEXT("UMIEJĘTNOŚCI    /    I"),140,86,15,Gold);
++    B.Text(FString::Printf(TEXT("Poziom %d"),V.P.Level()),730,V.P.Level()==7?48:30,27,Bone,1);
++    if(V.P.Level()<7){
++        const int End=DzHero::LevelXP[V.P.Level()];
++        B.Text(FString::Printf(TEXT("%d / %d PD"),V.P.Total(),End),1020,40,17,Dim,0,2);
++        B.Bar(730,82,290,5,Wire);
++        B.Bar(730,82,290.f*V.P.Total()/End,5,Gold);
++    }
++    B.Text(V.Traits?TEXT("PUNKTY CECH"):TEXT("PUNKTY TALENTÓW"),1451,40,17,Gold,0,2);
++    B.Text(TEXT("do wydania"),1451,67,18,Dim,0,2);
++    B.Icon(27,1510,65,78,Bone);
++    B.Text(FString::Printf(TEXT("%d"),V.Points()),1510,45,32,Bone,1,1);
++}
++
++/** Route links behind each medallion. Owned segments stay gold regardless of focus. */
++template<class Brush> void Links(Brush& B,const Page& V,int I){
++    Point A={550,727};
++    const int Has=Owned(V.P,I,V.Traits,V.Story);
++    for(int J=0;J<3;J++){
++        const Point D=Nodes[I][J];
++        const float Mid=(A.Y+D.Y)*.5f;
++        const FLinearColor Tint=J<Has?Gold:(J==Has && Available(V.P,I,V.Traits,V.Story)?Patina:Wire);
++        for(int Layer=0;Layer<2;Layer++){
++            const float W=Layer?2.5f:7.f;
++            const auto C=Layer?Tint:Shadow;
++            B.Line(A.X,A.Y,A.X+(D.X-A.X)*.25f,Mid+17,C,W);
++            B.Line(A.X+(D.X-A.X)*.25f,Mid+17,D.X-(D.X-A.X)*.25f,Mid-17,C,W);
++            B.Line(D.X-(D.X-A.X)*.25f,Mid-17,D.X,D.Y,C,W);
++        }
++        B.Icon(23,(D.X+A.X)*.5f,Mid,27,Tint);
++        A=D;
++    }
++}
++
++/** Highlight the inspected node independently of purchase state. */
++template<class Brush> void Branch(Brush& B,const Page& V,int I){
++    const int Has=Owned(V.P,I,V.Traits,V.Story);
++    const bool Chosen=V.I==I;
++    const int Entry=V.Entry(I);
++    const Point Tip=Nodes[I][2];
++    B.Text(Book[Entry].Name,Tip.X,Tip.Y-103,25,Chosen?Gold:Bone,1,1,230);
++    const auto Caption=V.Traits?FString::Printf(TEXT("Stopień %d / 3"),Has):FString::Printf(TEXT("Ranga %d / 5"),V.P.Rank(I));
++    B.Text(Caption,Tip.X,Tip.Y-70,16,Chosen?Gold:Dim,0,1);
++    for(int J=0;J<3;J++){
++        const Point D=Nodes[I][J];
++        const bool Focus=Chosen && V.Focus()==J;
++        const int State=J<Has?1:(J==Has && Available(V.P,I,V.Traits,V.Story)?2:0);
++        const auto Tint=State==1?Gold:(State==2?Patina:(Focus?Bone:Dim));
++        const float Size=Focus?114.f:91.f;
++        if(Focus){
++            B.Icon(28,D.X,D.Y,190,FLinearColor(.9f,.46f,.11f,.66f));
++            B.Icon(29,D.X,D.Y,132,Gold);
++        }
++        B.Icon(24+State,D.X,D.Y,Size,FLinearColor::White);
++        B.Icon(Entry*3+J,D.X,D.Y,Size*1.17f,Tint);
++        if(State==1)B.Icon(23,D.X+30,D.Y+30,33,Gold);
++    }
++}
++
++/** Contextual panel with the next purchase guard, progress and current total. */
++template<class Brush> void Detail(Brush& B,const Page& V){
++    const int I=V.I,J=V.Focus(),Entry=V.Entry(I);
++    const int Has=Owned(V.P,I,V.Traits,V.Story);
++    const auto& Data=Book[Entry];
++    const auto Tint=J<Has?Gold:(V.Ready()?Patina:Dim);
++    B.Text(Data.Name,1315,172,21,Gold,1,1);
++    B.Icon(28,1315,268,203,FLinearColor(.82f,.49f,.12f,.38f));
++    B.Icon(27,1315,268,129,FLinearColor::White);
++    B.Icon(Entry*3+J,1315,268,155,Bone);
++    B.Text(Data.NodesText[J],1315,342,32,Bone,1,1,407);
++    B.Text(J<Has?TEXT("POZNANE"):(V.Ready()?TEXT("DOSTĘPNE"):TEXT("ZABLOKOWANE")),1315,388,15,Tint,0,1);
++    B.Text(Data.First,1315,427,20,Dim,1,1,415);
++    B.Text(Data.Second,1315,454,20,Dim,1,1,415);
++    B.Bar(1120,501,390,1,Wire);
++    B.Text(V.Traits?FString::Printf(TEXT("STOPIEŃ %d   /   3"),J+1):
++        (J?FString::Printf(TEXT("TALENT %d   /   2"),J):FString(TEXT("PRAKTYKA"))),1115,522,16,Gold);
++    B.Text(V.Effect(),1115,552,22,Bone,0,0,398);
++    B.Text(V.Detail(),1115,586,19,Dim,0,0,396);
++    if(!V.Traits){
++        const int R=V.P.Rank(I),Goal=R<5?DzHero::Threshold[R+1]:150;
++        B.Text(FString::Printf(TEXT("Praktyka   %d / %d PD"),V.P.Practice[I],Goal),1115,638,18,Bone);
++        B.Text(FString::Printf(TEXT("Teraz  %d%%"),V.P.Bonus(I)),1514,638,18,Gold,0,2);
++        B.Bar(1115,674,398,4,Wire);
++        if(V.P.Practice[I])B.Bar(1115,674,398.f*V.P.Practice[I]/Goal,4,Gold);
++    }else{
++        B.Text(FString::Printf(TEXT("Stopień %d / 3"),Has),1115,641,19,Bone);
++        B.Text(FString::Printf(TEXT("Poziom od %d"),1+2*J),1514,641,19,Gold,0,2);
++    }
++    B.Bar(1108,705,414,53,V.Ready()?FLinearColor(.035f,.127f,.108f):Shadow);
++    B.Text(V.Hint(),1315,718,20,V.Ready()?Patina:Bone,0,1,388);
++}
++
++/** Render the complete chart, using a single texture and no network-side state. */
++template<class Brush> void Render(Brush& B,const Page& V){
++    B.Backdrop();
++    Top(B,V);
++    for(int I=0;I<4;I++) Links(B,V,I);
++    for(int I=0;I<4;I++) Branch(B,V,I);
++    B.Icon(28,550,727,166,FLinearColor(.78f,.36f,.08f,.75f));
++    B.Icon(27,550,727,109,FLinearColor::White);
++    B.Icon(2,550,727,119,Gold);
++    Detail(B,V);
++    B.Text(TEXT("[  ]    Gałąź"),53,844,20,Bone);
++    B.Text(TEXT("PgUp    Węzeł"),231,844,20,Bone);
++    B.Text(V.Traits?TEXT("PgDn    Talenty"):TEXT("PgDn    Cechy"),418,844,20,Bone);
++    B.Text(TEXT("End    Rozwiń"),625,844,20,Gold);
++    B.Text(TEXT("Insert    Zamknij"),815,844,20,Bone);
++    B.Text(TEXT("Świat nie zatrzymuje się."),1546,842,20,Dim,1,2);
++}
++}
+diff --git a/unreal/SurvivalStarter/Tools/SkillArt.cs b/unreal/SurvivalStarter/Tools/SkillArt.cs
+new file mode 100644
+index 0000000..408d50a
+--- /dev/null
++++ b/unreal/SurvivalStarter/Tools/SkillArt.cs
+@@ -0,0 +1,193 @@
++using System;
++using System.IO;
++using System.Drawing;
++using System.Drawing.Drawing2D;
++using System.Drawing.Imaging;
++using System.Runtime.InteropServices;
++
++/// <summary>Offline Win64 atlas for the ledger. Only the local build uses the installed fonts.</summary>
++public sealed class SkillArt {
++    const int Side=2048;
++    readonly Random rng=new Random(731);
++    readonly Bitmap sheet=new Bitmap(Side,Side,PixelFormat.Format32bppArgb);
++    Graphics g;
++    readonly Color gold=Color.FromArgb(224,176,101), brass=Color.FromArgb(142,112,72);
++    readonly Color ink=Color.FromArgb(10,17,19), white=Color.White;
++    /// <summary>Stroke a polyline with rounded terminals in atlas coordinates.</summary>
++    void Line(Color c,float w,params float[] xy){
++        var points=new PointF[xy.Length/2];
++        for(int i=0;i<points.Length;i++)points[i]=new PointF(xy[i*2],xy[i*2+1]);
++        using(var p=new Pen(c,w)){p.StartCap=p.EndCap=LineCap.Round;p.LineJoin=LineJoin.Round;g.DrawLines(p,points);}
++    }
++    /// <summary>Outline a medallion or astronomical ring.</summary>
++    void Ring(Color c,float x,float y,float r,float w){
++        using(var p=new Pen(c,w))g.DrawEllipse(p,x-r,y-r,2*r,2*r);
++    }
++    /// <summary>Fill a circular plate.</summary>
++    void Disc(Color c,float x,float y,float r){
++        using(var b=new SolidBrush(c))g.FillEllipse(b,x-r,y-r,2*r,2*r);
++    }
++    /// <summary>Radial mist with a transparent edge.</summary>
++    void Glow(Color c,float x,float y,float rx,float ry){
++        using(var path=new GraphicsPath()){
++            path.AddEllipse(x-rx,y-ry,rx*2,ry*2);
++            using(var b=new PathGradientBrush(path)){
++                b.CenterColor=c;b.SurroundColors=new[]{Color.FromArgb(0,c)};
++                g.FillPath(b,path);
++            }
++        }
++    }
++    /// <summary>Irregular conifer silhouettes at one depth.</summary>
++    void Forest(int y,int height,Color c){
++        for(int x=-40;x<1130;x+=rng.Next(10,30)){
++            float h=height*(.32f+(float)rng.NextDouble()*.68f);
++            float top=y-h-(float)Math.Cos(x*.008)*44;
++            Line(c,3,x,top,x,860);
++            for(float i=2;i<h;i+=2){
++                float half=i*(.035f+.13f*(float)rng.NextDouble());
++                Line(c,2,x-half,top+i+half*.7f,x,top+i,x+half,top+i+half*.6f);
++            }
++        }
++    }
++    /// <summary>Carve a tapering split trunk with short thorn-like lateral growth.</summary>
++    void Bough(float x,float y,double a,float n,float w,int depth){
++        float u=x+(float)Math.Cos(a)*n, v=y+(float)Math.Sin(a)*n;
++        float m=(x+u)*.5f+rng.Next(-5,6);
++        Line(ink,w,x,y,m,(y+v)*.5f,u,v);
++        if(w>6)Line(Color.FromArgb(63,147,138,101),1,x-w*.38f,y,m-w*.32f,(y+v)*.5f,u-w*.28f,v);
++        if(depth<1)return;
++        Bough(u,v,a+(rng.NextDouble()-.5)*.8,n*.83f,w*.72f,depth-1);
++        Bough(u,v,a+(rng.Next(2)==0?1:-1)*(.35+rng.NextDouble()*.72),n*.73f,w*.55f,depth-1);
++    }
++    /// <summary>Etched night landscape, lunar disc, pines, roots and drifting cinders.</summary>
++    void Landscape(){
++        g.SetClip(new Rectangle(0,0,1600,900));
++        g.FillRectangle(new SolidBrush(ink),0,0,1600,900);
++        Glow(Color.FromArgb(63,91,92),548,468,750,515);
++        Glow(Color.FromArgb(64,211,175,112),550,374,223,248);
++        Disc(Color.FromArgb(128,189,180,139),550,374,99);
++        for(int i=0;i<80;i++)Glow(Color.FromArgb(rng.Next(12,48),30,44,47),rng.Next(100,1050),rng.Next(245,645),rng.Next(90,390),rng.Next(12,48));
++        Forest(635,220,Color.FromArgb(33,50,53));
++        Glow(Color.FromArgb(66,140,165,155),510,609,700,110);
++        Forest(762,310,Color.FromArgb(19,33,36));
++        Forest(865,217,ink);
++        for(int i=0;i<6;i++)Bough(550,745,-1.59+(i-2.5)*.29,99,19,8);
++        for(int i=0;i<15;i++)Bough(550,735,i%2==0?.26:2.9,66,8,4);
++        for(int i=0;i<7;i++){
++            int u=rng.Next(466,631),v=rng.Next(303,381);
++            Line(ink,2,u-9,v-3,u-4,v-3,u,v,u+4,v-5,u+9,v-6);
++        }
++        for(int i=0;i<610;i++){
++            int x=rng.Next(36,1060),y=rng.Next(150,810);
++            Disc(Color.FromArgb(rng.Next(30,178),240,175,83),x,y,rng.Next(3)*.65f+.3f);
++        }
++        using(var fade=new LinearGradientBrush(new Rectangle(0,0,1600,900),ink,ink,90f)){
++            fade.InterpolationColors=new ColorBlend{Positions=new float[]{0,.14f,.38f,.64f,.91f,1},Colors=new[]{ink,ink,Color.FromArgb(0,ink),Color.FromArgb(10,ink),ink,ink}};
++            g.FillRectangle(fade,0,0,1600,900);
++        }
++        using(var edge=new LinearGradientBrush(new Rectangle(0,0,1600,900),ink,ink,0f)){
++            edge.InterpolationColors=new ColorBlend{Positions=new float[]{0,.16f,.51f,.69f,1},Colors=new[]{ink,Color.FromArgb(5,ink),Color.FromArgb(0,ink),ink,ink}};
++            g.FillRectangle(edge,0,0,1600,900);
++        }
++        for(int i=0;i<60000;i++)Disc(Color.FromArgb(8,230,212,176),rng.Next(1600),rng.Next(900),.58f);
++        for(int i=0;i<3;i++)Ring(Color.FromArgb(54,199,168,103),550,374,111+i*7,1);
++        for(int i=0;i<72;i++){
++            double a=i*Math.PI/36;float x=(float)Math.Cos(a),y=(float)Math.Sin(a);
++            float r=i%6==0?144:130;
++            Line(Color.FromArgb(116,206,171,113),1,550+120*x,374+120*y,550+r*x,374+r*y);
++        }
++        Line(brass,1,44,124,1556,124);Line(brass,1,44,815,1556,815);
++        using(var b=new SolidBrush(Color.FromArgb(18,26,28)))g.FillRectangle(b,1080,152,470,632);
++        Glow(Color.FromArgb(65,118,86,47),1315,245,226,150);
++        using(var pen=new Pen(Color.FromArgb(122,brass)))g.DrawRectangle(pen,1080,152,470,632);
++        for(int i=0;i<4;i++){
++            int x=i%2==0?1080:1550,y=i<2?152:784,dx=x==1080?1:-1,dy=y==152?1:-1;
++            Line(gold,2,x+dx*35,y,x,y,x,y+dy*35);Line(brass,1,x+dx*18,y,x,y+dy*18);
++        }
++        g.ResetClip();
++    }
++    /// <summary>Each socket is an etched metal ring with a contrasting hub and rivets.</summary>
++    void Socket(int state){
++        Color c=new[]{Color.FromArgb(104,120,119),gold,Color.FromArgb(113,216,185),Color.FromArgb(208,140,76)}[state];
++        Disc(ink,0,0,54);Glow(Color.FromArgb(90,c),0,0,52,52);
++        Ring(c,0,0,53,2);Ring(Color.FromArgb(170,c),0,0,47,1.3f);
++        for(int i=0;i<4;i++){
++            Line(c,2,-6,-53,0,-61,6,-53,0,-47,-6,-53);
++            Disc(c,0,-53,2.4f);
++            g.RotateTransform(90);
++        }
++    }
++    /// <summary>Hand-drawn, independent symbols for each node of the four paths.</summary>
++    void Rune(int id){
++        Color c=white;
++        switch(id){
++            case 0: for(int j=0;j<3;j++)Line(c,4,-14-5*j,-5+13*j,0,-26+11*j,14+5*j,-5+13*j);Line(c,4,0,-23,0,28);break;
++            case 1: Line(c,5,-21,25,11,-22);Line(c,4,-3,-9,-18,-15,-24,-5,-26,4,-20,11,0,-3,8,3,14,-7,7,-13);break;
++            case 2: Line(c,4,-3,-28,9,-12,8,-2,18,-10,21,6,16,19,0,27,-15,21,-22,5,-13,-10,-10,-1,-3,-15,-3,-28);Line(c,3,-7,20,1,4,7,18);break;
++            case 3: Line(c,4,0,27,-23,5,-14,-19,1,-29,17,-16,23,5,0,27,-6,-10,1,-29);Line(c,3,-23,5,-6,-10,23,5,0,27,9,-5,17,-16);break;
++            case 4: Line(c,5,-20,25,9,-15);Line(c,4,-28,-17,-10,-21,9,-15,22,0,27,17,9,-7,-12,-15,-28,-17);break;
++            case 5: for(int j=0;j<6;j++){Line(c,3,0,0,0,-29,-1,-16,-9,-23);Line(c,3,0,-16,9,-23);g.RotateTransform(60);}break;
++            case 6: Line(c,4,-26,-12,26,-12,16,0,6,2,6,10,19,18,-17,18,-7,9,-8,3,-19,0,-26,-12);Line(c,3,-13,-19,18,-19);break;
++            case 7: Line(c,6,-21,25,5,-9);Line(c,4,-14,-17,-5,-27,24,-6,16,5,-14,-17);Line(c,2,-6,-21,15,-5);break;
++            case 8: Ring(c,0,0,19,4);Ring(c,0,0,8,3);for(int j=0;j<8;j++){Line(c,6,0,-20,0,-26);g.RotateTransform(45);}break;
++            case 9: Line(c,4,-22,-19,0,-26,22,-19,19,5,12,17,0,27,-13,16,-20,3,-22,-19);Line(c,3,0,-25,0,21,-10,9,-13,-8,0,-13);break;
++            case 10: for(int j=0;j<2;j++){g.ScaleTransform(-1,1);Line(c,4,-22,24,16,-14,22,-25,11,-18,-14,10);Line(c,4,-22,4,-3,22);}break;
++            case 11: Line(c,4,-12,15,-21,9,-23,-10,-13,-23,0,-27,14,-23,23,-10,21,9,12,15,12,24,-12,24,-12,15);Ring(c,-10,-3,5,4);Ring(c,10,-3,5,4);Line(c,3,-4,15,-4,22);Line(c,3,4,15,4,22);break;
++            case 12: Line(c,4,-18,25,16,-19,24,-27,22,-12,-11,19);Line(c,4,-23,2,1,24);break;
++            case 13: Line(c,4,0,-28,0,26,-19,8,0,17,19,8,0,26);Line(c,4,-20,-12,20,-12);Ring(c,0,-21,6,3);break;
++            case 14: Line(c,4,-24,14,-5,-25,0,-5,12,-16,5,5,23,0,-4,27,-2,10,-24,14);break;
++            case 15: Line(c,4,-23,-25,-7,-17,5,0,-7,17,-23,25,-23,-25);Line(c,3,-30,0,28,0,18,-9,28,0,18,9);break;
++            case 16: Line(c,4,-21,26,13,-12,19,-28,4,-22,-14,3,-18,17,4,13,16,-6,2,-4);break;
++            case 17: Line(c,4,-30,0,-14,-14,0,-17,14,-14,30,0,14,14,0,17,-14,14,-30,0);Ring(c,0,0,10,3);Disc(c,0,0,4);break;
++            case 18: Line(c,4,0,25,-24,0,-26,-15,-17,-23,-7,-21,0,-13,8,-21,18,-23,26,-15,24,0,0,25);Line(c,3,-21,0,-8,0,-4,-7,3,9,7,0,23,0);break;
++            case 19: for(int j=0;j<2;j++){g.ScaleTransform(-1,1);Line(c,4,0,-26,0,-11,7,-19,15,-16,25,9,19,21,6,16,4,-4,0,-10);}break;
++            case 20: Disc(c,0,0,6);for(int j=0;j<8;j++){Line(c,3,0,-29,-5,-13,0,-8,5,-13,0,-29);g.RotateTransform(45);}break;
++            case 21: Line(c,4,-23,-24,17,-24,17,15,-14,15,-20,20,17,20,17,26,-21,26,-25,19,-23,-24);Line(c,3,-14,-14,8,-14);Line(c,3,-14,-5,3,-5);break;
++            case 22: Line(c,4,-10,-25,10,-25,7,-21,7,-6,22,13,19,23,-19,23,-22,13,-7,-6,-7,-21,-10,-25);Line(c,4,-15,6,15,6);Disc(c,3,14,3);break;
++            case 23: Line(c,4,0,-29,9,-8,27,0,9,7,0,29,-9,7,-27,0,-9,-8,0,-29);Ring(c,0,0,5,3);break;
++        }
++    }
++    /// <summary>Rasterize two local typefaces and measure exact advances in half-pixels.</summary>
++    void Alphabet(byte[] widths,int face) {
++        const string extra="ąćęłńóśźżĄĆĘŁŃÓŚŹŻ•—–−";
++        using(var f=new Font(face==0?"Segoe UI":"Georgia",34f,FontStyle.Regular,GraphicsUnit.Pixel))
++        using(var fmt=(StringFormat)StringFormat.GenericTypographic.Clone()){
++            fmt.FormatFlags|=StringFormatFlags.MeasureTrailingSpaces;
++            for(int i=0;i<95+extra.Length;i++){
++                string s=(i<95?(char)(i+32):extra[i-95]).ToString();
++                float w=g.MeasureString(s,f,200,fmt).Width;
++                if(w<1 || w>48)throw new InvalidDataException("Font size");
++                widths[face*128+i]=(byte)Math.Round(w*2);
++                g.DrawString(s,f,Brushes.White,2+50*(i%32),1430+face*238+56*(i/32),fmt);
++            }
++        }
++    }
++    /// <summary>Allocate the sheet once and emit raw BGRA, matching the game's other catalogues.</summary>
++    public void Build(string file){
++        var widths=new byte[256];
++        using(sheet)
++        using(g=Graphics.FromImage(sheet)){
++            g.SmoothingMode=SmoothingMode.AntiAlias;
++            g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
++            Landscape();
++            for(int i=0;i<30;i++){
++                g.ResetTransform();
++                g.TranslateTransform(64+128*(i%16),964+128*(i/16));
++                if(i<24)Rune(i);
++                else if(i<28)Socket(i-24);
++                else if(i==28)Glow(Color.FromArgb(188,255,255,255),0,0,63,63);
++                else {Ring(white,0,0,57,2);for(int k=0;k<8;k++){Line(white,3,0,-59,0,-52);g.RotateTransform(45);}}
++            }
++            g.ResetTransform();
++            Alphabet(widths,0);Alphabet(widths,1);
++            g.Flush();
++            if(sheet.GetPixel(64,964).A==0 || sheet.GetPixel(1081,153).A==0)throw new InvalidDataException("Empty atlas");
++            var bits=sheet.LockBits(new Rectangle(0,0,Side,Side),ImageLockMode.ReadOnly,PixelFormat.Format32bppArgb);
++            byte[] raw=new byte[Side*Side*4];
++            Marshal.Copy(bits.Scan0,raw,0,raw.Length);
++            sheet.UnlockBits(bits);
++            Array.Copy(widths,0,raw,raw.Length-256,256);
++            File.WriteAllBytes(file,raw);
++        }
++    }
++}
