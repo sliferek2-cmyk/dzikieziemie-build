@@ -1,0 +1,27 @@
+name: DZ check installed version
+on:
+  push:
+    branches: [codex/dz-storage-check]
+    paths: [.github/workflows/dz-before.yml]
+permissions: {}
+jobs:
+  inventory:
+    runs-on: [self-hosted, Windows, X64, ue59]
+    timeout-minutes: 15
+    steps:
+      - name: Verify local game base before any replacement
+        shell: powershell
+        run: |
+          # Only report counts, version and available disk space.
+          $ErrorActionPreference='Stop'
+          $root='D:\DZBuilds\DzikieZiemie'
+          foreach ($dir in 'D:\DZBuilds',$root,"$root\src","$root\Windows") {
+            if ((Get-Item -LiteralPath $dir).Attributes -band 1024) {throw 'Linked root'}
+          }
+          $base=git -C "$root\src" rev-parse HEAD
+          if ($LASTEXITCODE -or $base -ne '857af59afe8ad7c0649f961d76c838ac843149f5') {throw 'Different local revision'}
+          $changes=git -C "$root\src" diff --name-only HEAD
+          if ($LASTEXITCODE) {throw 'Cannot determine local changes'}
+          $untracked=git -C "$root\src" ls-files --others --exclude-standard
+          $saves=Test-Path "$root\Windows\SurvivalStarter\Saved\SaveGames"
+          Write-Host "Base $base tracked $(@($changes).Count) untracked $(@($untracked).Count) saves $saves free GiB $([math]::Floor((Get-PSDrive D).Free/1GB))"
