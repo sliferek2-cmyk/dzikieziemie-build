@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   valley:
-    if: github.event.before == 'da942d4943bf8a624eaba936dd91f90df46a3bd5'
+    if: github.event.before == 'f5283246a70e224fbd2210c89148ab9c5947f82b'
     runs-on: [self-hosted, Windows, X64, ue59]
     timeout-minutes: 60
     env:
@@ -101,7 +101,7 @@ jobs:
           $report = $env:DZ_REPORT
           $log = Join-Path $report 'Valley.log'
           $editor = Join-Path $env:UE_ROOT 'Engine\Binaries\Win64\UnrealEditor-Cmd.exe'
-          & $editor "$env:DZ_PROJECT" -game -DZOrcs -Dolina1000 -DZValleyBattle -UseFixedTimeStep -FPS=25 -windowed -DZFaceReview -ResX=1920 -ResY=1080 -unattended -nop4 -nosplash -AudioMixer -stdout -FullStdOutLogOutput "-abslog=$log"
+          & $editor "$env:DZ_PROJECT" -game -DZOrcs -Dolina1000 -DZValleyBattle -UseFixedTimeStep -FPS=25 -RenderOffscreen -DeterministicAudio -DZFaceReview -ResX=1920 -ResY=1080 -unattended -nop4 -nosplash -AudioMixer -stdout -FullStdOutLogOutput "-abslog=$log"
           if ($LASTEXITCODE -ne 0) { throw 'Editor failed' }
           foreach ($rank in 0,1,2) {
             if (!(Select-String -Path $log -SimpleMatch "SculptOrc active rank=$rank" -Quiet)) { throw "Missing orc variant $rank" }
@@ -110,6 +110,7 @@ jobs:
           if (!(Test-Path $dir)) { throw 'Missing valley capture' }
           Add-Type -AssemblyName System.Drawing
           $voice = Join-Path $dir 'OrcVoices.pcm'
+          if (!(Select-String -Path $log -SimpleMatch 'ValleyLive END' -Quiet)) { throw 'Battle ended prematurely' }
           Copy-Item -LiteralPath $voice -Destination $report
           $files = @(Get-ChildItem -LiteralPath $dir -Filter 'valley*.png' | Sort-Object Name)
           $index = 0
