@@ -6,12 +6,12 @@ permissions:
   contents: read
 jobs:
   valley:
-    if: github.event.before == '683e70934c12e34fe6f735e8c0dc1715442c14d9'
+    if: github.event.before == 'fb1f9547cccf504c1b5c3c8bfb07635051ec30d7'
     runs-on: [self-hosted, Windows, X64, ue59]
     timeout-minutes: 60
     env:
       UE_ROOT: 'D:\EPIC\UE_5.9'
-      REVISION: 'df4d417fa72421b62da16c7f77f3eebe5a1bb165'
+      REVISION: '97d4494de4e86eacff99b784435b61fbe248b32f'
     steps:
       # Check installed engine before downloading any game code.
       - name: Preflight
@@ -101,7 +101,7 @@ jobs:
           $report = $env:DZ_REPORT
           $log = Join-Path $report 'Valley.log'
           $editor = Join-Path $env:UE_ROOT 'Engine\Binaries\Win64\UnrealEditor-Cmd.exe'
-          & $editor "$env:DZ_PROJECT" -game -DZOrcs -Dolina1000 -DZValleyBattle -UseFixedTimeStep -FPS=25 -RenderOffscreen -DeterministicAudio -DZFaceReview -ResX=1920 -ResY=1080 -unattended -nop4 -nosplash -AudioMixer -stdout -FullStdOutLogOutput "-abslog=$log"
+          & $editor "$env:DZ_PROJECT" -game -DZOrcs -Dolina1000 -DZValleyBattle -UseFixedTimeStep -FPS=25 -RenderOffscreen -DeterministicAudio -DZFaceReview -DZKitReview -ResX=1920 -ResY=1080 -unattended -nop4 -nosplash -AudioMixer -stdout -FullStdOutLogOutput "-abslog=$log"
           if ($LASTEXITCODE -ne 0) { throw 'Editor failed' }
           foreach ($rank in 0,1,2) {
             if (!(Select-String -Path $log -SimpleMatch "SculptOrc active rank=$rank" -Quiet)) { throw "Missing orc variant $rank" }
