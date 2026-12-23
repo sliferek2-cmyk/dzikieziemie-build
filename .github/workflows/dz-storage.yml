@@ -1,0 +1,39 @@
+name: DZ storage
+on:
+  push:
+    branches: ['codex/valley-battle-ba7d9f4e']
+    paths: ['.github/workflows/dz-storage.yml']
+permissions:
+  contents: read
+jobs:
+  storage:
+    if: github.event.before == 'eefd7fd51e13726452230b09eb07c6c174efcb4a'
+    runs-on: [self-hosted, Windows, X64, ue59]
+    steps:
+      - shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $log = Join-Path $env:RUNNER_TEMP "storage-$env:GITHUB_RUN_ID.txt"
+          "STATS=$log" >> $env:GITHUB_ENV
+          function Record([string]$Line) { $Line | Out-File -LiteralPath $log -Append -Encoding utf8 }
+          # Account only for DZ working trees and engine cache.
+          foreach ($d in 'C','D') { Record "$d $((Get-PSDrive $d).Free)" }
+          Record "TEMP $env:RUNNER_TEMP"
+          foreach ($folder in Get-ChildItem -LiteralPath $env:USERPROFILE -Directory -Filter 'dz-*'){
+            if ($folder.Name -cnotmatch '^dz-[0-9a-f]{8}$' -or ($folder.Attributes -band 1024)) {continue}
+            $dir=$folder.FullName
+            if (!(Test-Path "$dir\.git\config")) {continue}
+            if(!(Test-Path "$dir\.git\FETCH_HEAD")){continue}
+            $sha=Get-Content "$dir\.git\HEAD" -First 1
+            $bytes=(Get-ChildItem -LiteralPath $dir -File -Recurse -Force | Measure-Object Length -Sum).Sum
+            Record "$($folder.Name) $sha $bytes $($folder.CreationTimeUtc.ToString('s'))"
+          }
+          $zen="$env:LOCALAPPDATA\UnrealEngine\Common\Zen\Data"
+          if(Test-Path $zen){Record "Zen $((Get-ChildItem $zen -File -Recurse -Force | Measure-Object Length -Sum).Sum)"}
+          Select-String -Path 'D:\EPIC\UE_5.9\Engine\Config\BaseEngine.ini' -Pattern 'ZenDataPath|ZenLocalData|EnvPathOverride=.*DataCache|Zen.AutoLaunch|DataPath=' | ForEach-Object {Record $_.Line}
+          exit 0
+      - uses: actions/upload-artifact@v4
+        if: always() && env.STATS != ''
+        with:
+          name: storage
+          path: ${{ env.STATS }}
