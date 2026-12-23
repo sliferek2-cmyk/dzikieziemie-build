@@ -1,0 +1,815 @@
+diff --git a/tests/EngineAdapter.inc b/tests/EngineAdapter.inc
+new file mode 100644
+index 0000000..1fea77c
+--- /dev/null
++++ b/tests/EngineAdapter.inc
+@@ -0,0 +1,101 @@
++/** Minimal engine interfaces for headless tests. No rendering, asset loading or UE reflection. */
++#include "SurvivalHero.h"
++#include <cassert>
++#include <cstdio>
++#include <string>
++#include <iostream>
++#include <cmath>
++#define TEXT(x) x
++#define UE_ARRAY_COUNT(x) (sizeof(x)/sizeof(x[0]))
++using TCHAR=char;
++constexpr int NM_Standalone=0;
++/** Format labels with the same argument types as the production calls. */
++struct FString:std::string {
++    using std::string::string;
++    /** Capture text for assertions. */
++    template<class... T> static FString Printf(const char* F,T... Args){
++        char B[512]; std::snprintf(B,sizeof B,F,Args...); return B;
++    }
++};
++/** Stub paint colour. */
++struct FLinearColor { FLinearColor(float,float,float,float=1){} };
++/** Stub screen bounds. */
++struct Size {int SizeX=1280,SizeY=720;};
++/** Use standard C++ equivalents for scalar math. */
++namespace FMath {auto Min=std::fminf;auto Max=std::fmaxf;
++inline bool IsFinite(float V){return std::isfinite(V);}
++inline float Clamp(float V,float A,float B){return std::clamp(V,A,B);}}
++/** Fake clock and invocation flags. */
++struct Clock {double GetTimeSeconds(){return 10;}};
++struct FCommandLine {static bool Get(){return Arena;} static inline bool Arena=false;};
++struct FParse {static bool Param(bool Value,const char*){return Value;}};
++struct ASurvivalCharacter;
++/** The fixture always uses its concrete owner. */
++template<class T> T* Cast(ASurvivalCharacter* P){return P;}
++/** Store the same mutable state used by the production adapters. */
++struct USurvivalInventoryComponent {
++    ASurvivalCharacter* Owner{};
++    ASurvivalCharacter* GetOwner(){return Owner;}
++    Clock Time;Clock* GetWorld(){return &Time;}
++    SurvivalStory::Model Story;
++    DzHero::Progress Training;
++    FString TrainingMessage;double TrainingUntil=0;
++    const auto& GetStory() const{return Story;}
++    const auto& HeroStats() const{return Training;}
++    void PracticeHero(int,int=1);
++};
++/** Track notifications emitted by the real vital simulation. */
++struct USurvivalVitalsComponent {
++    ASurvivalCharacter* Owner{};
++    ASurvivalCharacter* GetOwner(){return Owner;}
++    float HungerSecondsPerPoint=12,ThirstSecondsPerPoint=8;
++    struct Bars{float Hunger=100,Thirst=100,Stamina=100,Health=100;} Vitals;
++    Bars GetVitals() const{return Vitals;}
++    struct Event{int N=0;void Broadcast(){++N;}} OnVitalsUpdated;
++    static float Bounded(float);
++    void AdvanceVitals(float,bool);
++};
++/** Test actor with toggles for blocked inputs. */
++struct ASurvivalCharacter {
++    bool HeroSheetOpen=false,MenuVisible=false,bStartingStyle=false,bBuildMode=false,bInventoryOpen=false,bJournalOpen=false;
++    int HeroSelection=0,Mode=0;
++    USurvivalInventoryComponent* Inventory{};
++    USurvivalVitalsComponent* Vitals{};
++    int GetNetMode() const{return Mode;}
++    bool HasAuthority() const{return true;}
++    bool SheetVisible() const;
++    void ToggleHeroSheet();void PreviousDiscipline();void NextDiscipline();void TrainHero();
++};
++/** Record every HUD label for the integrated character test. */
++struct ASurvivalHUD {
++    Size Bounds;Size* Canvas=&Bounds;std::string Labels;
++    void DrawRect(FLinearColor,float,float,float,float){}
++    void DrawText(const FString& S,FLinearColor,float,float,void*,float){Labels+=S;}
++    void DrawHeroSheet(const ASurvivalCharacter&);
++};
++
++/** Exercise menu guards, practice, purchases, HUD hints and sustained hunger. */
++int main(){
++    ASurvivalCharacter C; USurvivalInventoryComponent I; USurvivalVitalsComponent V;
++    C.Inventory=&I; C.Vitals=&V; I.Owner=V.Owner=&C;
++    ASurvivalHUD H;
++    I.Story.Begin();
++    C.ToggleHeroSheet();assert(C.SheetVisible());
++    H.DrawHeroSheet(C);assert(H.Labels.find("mentorem")!=std::string::npos);
++    C.PreviousDiscipline();assert(C.HeroSelection==3);
++    C.NextDiscipline();assert(C.HeroSelection==0);
++    I.Story.Talk(SurvivalInventory::Model{});
++    FCommandLine::Arena=true; I.PracticeHero(DzHero::Battle);assert(I.Training.Total()==0);
++    FCommandLine::Arena=false;
++    C.Mode=1;I.PracticeHero(DzHero::Ore);assert(!C.SheetVisible() && I.Training.Total()==0);
++    C.Mode=0;I.PracticeHero(DzHero::Wood,5);assert(I.TrainingUntil==13 && I.Training.Free()==1);
++    C.bInventoryOpen=true; C.TrainHero();assert(I.Training.Free()==1);
++    C.bInventoryOpen=false; H.Labels.clear();H.DrawHeroSheet(C);
++    assert(H.Labels.find("END")!=std::string::npos);
++    C.TrainHero();C.TrainHero();assert(I.Training.Bonus(0)==6 && I.Training.Free()==0);
++    V.AdvanceVitals(12.f,false);assert(std::abs(V.Vitals.Hunger-99.06f)<.001f);
++    assert(V.Vitals.Thirst==98.5f && V.OnVitalsUpdated.N==1);
++    for(int A=0;A<4;++A){H.DrawHeroSheet(C);C.NextDiscipline();}
++    C.ToggleHeroSheet();assert(!C.SheetVisible());
++    std::cout<<"PASS: input, HUD labels, practice, training and vitals (engine adapter)\n";
++}
+diff --git a/tests/HeroIntegration.py b/tests/HeroIntegration.py
+new file mode 100644
+index 0000000..768cc13
+--- /dev/null
++++ b/tests/HeroIntegration.py
+@@ -0,0 +1,38 @@
++"""Compile the real solo input, training, vitals and HUD methods against a tiny engine adapter."""
++from pathlib import Path
++import subprocess
++import tempfile
++
++ROOT = Path(__file__).resolve().parents[1]
++SRC = ROOT / "unreal/SurvivalStarter/Source/SurvivalStarter"
++
++
++def section(file, begin, end=None):
++    """Extract engine glue verbatim and fail loudly if a method was renamed."""
++    code = (SRC / ("Survival" + file + ".cpp")).read_text(encoding="utf-8-sig")
++    start = code.index(begin)
++    return code[start:code.index(end, start) if end else None]
++
++
++def main():
++    """Build unit tests and the local adapter integration scenario in a disposable directory."""
++    with tempfile.TemporaryDirectory() as temp:
++        path = Path(temp)
++        cpp = path / "Adapter.cpp"
++        cpp.write_text("\n".join([
++            (ROOT / "tests/EngineAdapter.inc").read_text(encoding="utf-8"),
++            section("InventoryComponent", "void USurvivalInventoryComponent::PracticeHero"),
++            section("Character", "bool ASurvivalCharacter::SheetVisible"),
++            section("VitalsComponent", "float USurvivalVitalsComponent::Bounded", "/** Applies finite"),
++            section("HUD", "namespace DzHeroPanel"),
++        ]), encoding="utf-8")
++        for source in [ROOT / "tests/HeroTests.cpp", cpp]:
++            output = path / source.stem
++            subprocess.run(["g++", "-std=c++20", "-Wall", "-Wextra", "-Werror",
++                            "-fsanitize=undefined", "-fno-sanitize-recover=all",
++                            "-I", str(SRC), str(source), "-o", str(output)], check=True)
++            subprocess.run([str(output)], check=True)
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tests/HeroTests.cpp b/tests/HeroTests.cpp
+new file mode 100644
+index 0000000..b115b62
+--- /dev/null
++++ b/tests/HeroTests.cpp
+@@ -0,0 +1,132 @@
++#include "SurvivalWorldModel.h"
++#include <cassert>
++#include <cmath>
++#include <iostream>
++using namespace DzHero;
++
++/** Start a real mentor lesson with enough wood and bark to unlock crafting. */
++static DzWorld::Snapshot Lesson(){
++    DzWorld::Snapshot S;
++    assert(S.Story.Begin());
++    assert(!Discovered(Wood,S.Story));
++    assert(S.Hero.Earn(Battle,1,S.Story)==0);
++    S.Pack.Add(SurvivalInventory::Item::Wood,6);
++    S.Pack.Add(SurvivalInventory::Item::Bark,6);
++    assert(S.Story.Talk(S.Pack));
++    assert(Discovered(Craft,S.Story));
++    return S;
++}
++
++/** Check reward boundaries, specialisation and costs across every possible rank. */
++static void Rules(){
++    auto S=Lesson();
++    auto& P=S.Hero;
++    assert(P.Valid() && P.Total()==0 && P.Level()==1 && P.Free()==0);
++    assert(P.Stamina(true)==-14.f && P.Stamina(false)==9.f && P.Period(Ore)==1.f);
++    for(int I:{-1,4,100}){
++        assert(!Discovered(I,S.Story) && !P.Train(I) && !P.Eligible(I));
++        assert(!P.Earn(I,2,S.Story) && !P.Rank(I) && !P.Bonus(I));
++    }
++    for(int I=0;I<4;++I){
++        assert(!P.Earn(I,0,S.Story) && !P.Earn(I,-2,S.Story));
++        for(int X=0;X<=150;++X){
++            Progress Trial;
++            Trial.Practice[I]=X;
++            assert(Trial.Rank(I)==(X>=10)+(X>=30)+(X>=60)+(X>=100)+(X>=150));
++            assert(Trial.Level()==1+(X>=10)+(X>=30)+(X>=65)+(X>=140));
++        }
++    }
++    assert(P.Earn(Battle,1,S.Story)==10 && P.Free()==1);
++    assert(P.Train(Battle) && !P.Train(Battle) && P.Bonus(Battle)==6);
++    assert(P.Stamina(false)>9 && P.Stamina(true)==-14);
++    assert(P.Earn(Craft,30,S.Story)==60 && P.Level()==4);
++    assert(P.Train(Craft) && P.Train(Craft) && !P.Train(Craft));
++    assert(P.Stamina(true)>-14 && P.Free()==0);
++    for(int I=0;I<4;++I){
++        while(P.Earn(I,2147483647,S.Story)){}
++        assert(P.Practice[I]==150);
++    }
++    assert(P.Level()==7 && P.Total()==600 && P.Free()==3);
++    assert(P.Train(Wood) && P.Train(Wood) && P.Train(Ore) && !P.Train(Ore));
++    assert(P.Valid() && std::abs(1.f/P.Period(Wood)-.85f)<.00001f);
++    assert(P.Bonus(Ore)==10 && P.Bonus(Craft)==15);
++    assert(S.Story.EnterSandbox());
++    Progress Fresh;
++    assert(!Fresh.Earn(Ore,1,S.Story));
++}
++
++/** Read the full game checkpoint using a fresh stream. */
++static bool Restore(const DzWorld::Stream& Source,DzWorld::Snapshot& Target){
++    auto In=Source;
++    In.Reading=true;
++    return Target.Save(In);
++}
++
++/** Ensure malformed or overspent saves cannot reach the live player. */
++static void Corruption(){
++    auto S=Lesson();
++    DzWorld::Stream Data;
++    assert(S.Save(Data));
++    const auto N=Data.Words.size();
++    for(int I=1;I<=8;++I){
++        auto Bad=Data;
++        Bad.Words[N-I]=I>4?151:3;
++        assert(!Restore(Bad,S));
++        Bad.Words[N-I]=-1;
++        assert(!Restore(Bad,S));
++    }
++    auto Bad=Data;
++    Bad.Words[N-1]=1;
++    assert(!Restore(Bad,S));
++    Bad.Words[N-5]=60;
++    Bad.Words[N-1]=2;
++    assert(!Restore(Bad,S));
++    Bad=Data;
++    Bad.Words.push_back(0);
++    assert(!Restore(Bad,S));
++    Data.Words.pop_back();
++    assert(!Restore(Data,S));
++}
++
++/** Model E2E: earn lessons, harvest two trees, craft, train and reload. */
++static void Campaign(){
++    DzWorld::Snapshot S;
++    assert(S.Story.Begin() && S.Story.Talk(S.Pack));
++    assert(!Discovered(Craft,S.Story));
++    using namespace SurvivalHarvest;
++    for(int Tree=0;Tree<2;++Tree){
++        Node TreeNode;
++        assert(TreeNode.Strike(Tool::Pickaxe)==Result::WrongTool);
++        for(int I=0;I<Hits;++I) TreeNode.Strike(Tool::Axe);
++        TreeNode.Advance(2.);
++        for(int I=0;I<Cuts;++I) TreeNode.Strike(Tool::Axe);
++        const int Bundle=TreeNode.GetLoot();
++        assert(TreeNode.Collect(S.Pack)==Result::Collected);
++        assert(S.Hero.Earn(Wood,Bundle,S.Story)==6);
++        S.Story.ObserveGathering(S.Pack);
++        assert(TreeNode.Collect(S.Pack)!=Result::Collected);
++    }
++    assert(S.Story.AllowsRecipe(0) && S.Hero.Level()==2);
++    assert(S.Hero.Train(Wood) && S.Hero.Free()==0);
++    const int Made=SurvivalEquipment::CraftBatch(S.Pack,0,5);
++    assert(Made==3 && S.Hero.Earn(Craft,Made,S.Story)==6);
++    S.Story.Crafted(0);
++    DzWorld::Stream Data;
++    assert(S.Save(Data));
++    DzWorld::Snapshot Copy;
++    assert(Restore(Data,Copy));
++    assert(Copy.Hero.Total()==18 && Copy.Hero.Bonus(Wood)==6 && Copy.Hero.Free()==0);
++    assert(Copy.Story.GetStage()==S.Story.GetStage());
++    DzWorld::Stream Again;
++    assert(Copy.Save(Again) && Again.Words==Data.Words);
++    Data.Words.resize(Data.Words.size()-8);
++    Data.Words[0]=5;
++    assert(Restore(Data,Copy) && Copy.Hero.Total()==0 && Copy.Hero.Free()==0);
++    assert(Copy.Story.GetStage()==S.Story.GetStage());
++}
++
++/** Run unit and integration suites under assertions. */
++int main(){
++    Rules(); Corruption(); Campaign();
++    std::cout<<"PASS: progression, corrupted saves, campaign and v5 migration\n";
++}
+diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.cpp b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.cpp
+index 4a05026..afb8ffb 100644
+--- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.cpp
++++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.cpp
+@@ -155,6 +155,10 @@ void ASurvivalCharacter::EnterWorld()
+ void ASurvivalCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
+ {
+     Super::SetupPlayerInputComponent(PlayerInputComponent);
++    PlayerInputComponent->BindKey(EKeys::Insert,IE_Pressed,this,&ASurvivalCharacter::ToggleHeroSheet);
++    PlayerInputComponent->BindKey(EKeys::LeftBracket,IE_Pressed,this,&ASurvivalCharacter::PreviousDiscipline);
++    PlayerInputComponent->BindKey(EKeys::RightBracket,IE_Pressed,this,&ASurvivalCharacter::NextDiscipline);
++    PlayerInputComponent->BindKey(EKeys::End,IE_Pressed,this,&ASurvivalCharacter::TrainHero);
+     PlayerInputComponent->BindKey(EKeys::Escape,IE_Pressed,this,&ASurvivalCharacter::EscapeMenu).bExecuteWhenPaused=true;
+     PlayerInputComponent->BindKey(EKeys::F5,IE_Pressed,this,&ASurvivalCharacter::SaveOutsideLadder);
+     PlayerInputComponent->BindKey(EKeys::F6,IE_Pressed,this,&ASurvivalCharacter::LoadOutsideMine).bExecuteWhenPaused=true;
+@@ -222,7 +226,8 @@ void ASurvivalCharacter::Tick(float DeltaSeconds)
+     if(GetNetMode()==NM_Standalone && FParse::Param(FCommandLine::Get(),TEXT("DZValleyBattle")))ValleyBattle(DeltaSeconds);
+     static const bool Probe=FParse::Param(FCommandLine::Get(),TEXT("DZCheck"));
+     if(Probe && GetNetMode()==NM_Standalone){
+-        if(FParse::Param(FCommandLine::Get(),TEXT("DuelQA"))) DuelCheck();
++        if(FParse::Param(FCommandLine::Get(),TEXT("DZHeroQA"))) CheckHeroProgress();
++        else if(FParse::Param(FCommandLine::Get(),TEXT("DuelQA"))) DuelCheck();
+         else if(FParse::Param(FCommandLine::Get(),TEXT("ValleyQA"))) ValleyCheck();
+         else if(FParse::Param(FCommandLine::Get(),TEXT("CameraQA"))) CameraCheck();
+         else if(FParse::Param(FCommandLine::Get(),TEXT("GuideQA"))) GuideCheck();
+@@ -2255,3 +2260,70 @@ void ASurvivalCharacter::ValleyCheck()
+         FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/FString::Printf(TEXT("valley%d-%d.png"),Load,T),false,false);
+     }
+ }
++
++/** Use two fresh trees, a real craft, talent purchase and separate save/load processes. */
++void ASurvivalCharacter::CheckHeroProgress()
++{
++    auto* PC=Cast<APlayerController>(GetController());
++    if(!PC || !Inventory || !bStyleStarted) return;
++    const bool Reload=FParse::Param(FCommandLine::Get(),TEXT("DZHeroLoad"));
++    const int32 Frame=++HeroTestTick;
++    if(Frame==1){
++        if(Reload) LoadWorld();
++        else EnterWorld();
++    }
++    if(Frame==12 && !Reload){
++        Inventory->TalkToMentor();
++        for(int TreeIndex=0;TreeIndex<2;++TreeIndex){
++            SurvivalHarvest::Node TreeNode;
++            for(int I=0;I<SurvivalHarvest::Hits;++I) TreeNode.Strike(SurvivalHarvest::Tool::Axe);
++            TreeNode.Advance(2.);
++            for(int I=0;I<SurvivalHarvest::Cuts;++I) TreeNode.Strike(SurvivalHarvest::Tool::Axe);
++            Inventory->CollectHarvest(TreeNode);
++        }
++        Inventory->Craft(0,3);
++    }
++    if(Frame==20) ToggleHeroSheet();
++    if(Frame==25 && !Reload) TrainHero();
++    if(Frame==35 && !Reload) SaveWorld();
++    if(Frame==50){
++        const auto& P=Inventory->HeroStats();
++        const bool Ok=SheetVisible() && P.Total()==18 && P.Level()==2 && P.Free()==0 && P.Bonus(DzHero::Wood)==6;
++        UE_LOG(LogTemp,Display,TEXT("DZHeroQA ok=%d reload=%d xp=%d level=%d wood=%d"),int(Ok),int(Reload),P.Total(),P.Level(),P.Bonus(DzHero::Wood));
++        UKismetSystemLibrary::QuitGame(this,PC,EQuitPreference::Quit,false);
++    }
++}
++
++/** Keep the overlay out of menus, construction, character creation and multiplayer. */
++bool ASurvivalCharacter::SheetVisible() const
++{
++    return HeroSheetOpen && Inventory && Vitals && Vitals->GetVitals().Health>0.f &&
++        GetNetMode()==NM_Standalone && !MenuVisible && !bStartingStyle && !bBuildMode &&
++        !bInventoryOpen && !bJournalOpen;
++}
++
++/** A rejected open request must not unexpectedly surface later. */
++void ASurvivalCharacter::ToggleHeroSheet()
++{
++    HeroSheetOpen=!HeroSheetOpen;
++    if(!SheetVisible()) HeroSheetOpen=false;
++}
++
++/** Wrap around at the beginning of the skill list. */
++void ASurvivalCharacter::PreviousDiscipline()
++{
++    if(SheetVisible()) HeroSelection=(HeroSelection+DzHero::Count-1)%DzHero::Count;
++}
++
++/** Wrap around at the end of the skill list. */
++void ASurvivalCharacter::NextDiscipline()
++{
++    if(SheetVisible()) HeroSelection=(HeroSelection+1)%DzHero::Count;
++}
++
++/** Only an active story character can spend a point. */
++void ASurvivalCharacter::TrainHero()
++{
++    if(SheetVisible() && HasAuthority() && DzHero::Discovered(HeroSelection,Inventory->GetStory()))
++        Inventory->Training.Train(HeroSelection);
++}
+diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.h b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.h
+index 3b4c107..80e1a55 100644
+--- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.h
++++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.h
+@@ -212,6 +212,21 @@ private:
+     /** Commit the initial profile and release our pause. */
+     void EnterWorld();
+     bool bStyleStarted=false;
++    /** The character sheet never pauses the world. */
++    bool SheetVisible() const;
++    /** Open or dismiss the character sheet. */
++    void ToggleHeroSheet();
++    /** Cycle backwards through disciplines. */
++    void PreviousDiscipline();
++    /** Cycle forwards through disciplines. */
++    void NextDiscipline();
++    /** Commit a single eligible talent point. */
++    void TrainHero();
++    /** Exercise the packaged hero sheet and a separate QA save slot. */
++    void CheckHeroProgress();
++    int32 HeroTestTick=0;
++    bool HeroSheetOpen=false;
++    int32 HeroSelection=0;
+     bool bStartingStyle=false;
+     bool bStylePaused=false;
+     int32 StyleRow=-1;
+diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCheckpoint.cpp b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCheckpoint.cpp
+index e25cd5a..64be13a 100644
+--- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCheckpoint.cpp
++++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCheckpoint.cpp
+@@ -14,6 +14,8 @@
+ namespace DzCheckpoint {
+ /** Map-scoped dual slots prevent an interrupted write from losing the previous checkpoint. */
+ static FString Slot(UWorld* World,int Index){
++    if(FParse::Param(FCommandLine::Get(),TEXT("DZHeroQA")) && FParse::Param(FCommandLine::Get(),TEXT("DZCheck")))
++        return FString::Printf(TEXT("DZ_HeroQA_%d"),Index);
+     if(FParse::Param(FCommandLine::Get(),TEXT("Dolina1000"))) return FString::Printf(TEXT("DZ_Valley1000_%s_%d"),
+         FParse::Param(FCommandLine::Get(),TEXT("DZCheck"))?TEXT("QA"):TEXT("Play"),Index);
+     if(FParse::Param(FCommandLine::Get(),TEXT("Dom50"))) return FString::Printf(TEXT("DZ_House50_%s_%d"),
+@@ -111,7 +113,7 @@ void ASurvivalCharacter::SaveWorld(){
+     DzWorld::Snapshot State;
+     State.BuilderKit=DemoGrant;
+     State.Player=DzCheckpoint::Position(*this);
+-    State.Pack=Inventory->Model;State.Gear=Inventory->Outfit;State.Story=Inventory->Story;State.Look=Appearance;
++    State.Pack=Inventory->Model;State.Gear=Inventory->Outfit;State.Story=Inventory->Story;State.Hero=Inventory->Training;State.Look=Appearance;
+     const auto V=Vitals->GetVitals();
+     int I=0;
+     for(float Value:{V.Health,V.Hunger,V.Thirst,V.Stamina}) State.Bars[I++]=FMath::RoundToInt(Value*1000.f);
+@@ -157,7 +159,7 @@ void ASurvivalCharacter::ApplyCheckpoint(const DzWorld::Snapshot& State){
+     if(!Ready){for(auto* A:Created) A->Destroy();Inventory->SetNotice(TEXT("Restore failed"));return;}
+     for(auto* A:Old) A->Destroy();
+     DemoGrant=State.BuilderKit;
+-    Inventory->Model=State.Pack;Inventory->Outfit=State.Gear;Inventory->Story=State.Story;Appearance=State.Look;
++    Inventory->Model=State.Pack;Inventory->Outfit=State.Gear;Inventory->Story=State.Story;Inventory->Training=State.Hero;Inventory->TrainingUntil=0.;Appearance=State.Look;
+     auto& V=Vitals->Vitals;
+     V.Health=State.Bars[0]*.001f;V.Hunger=State.Bars[1]*.001f;V.Thirst=State.Bars[2]*.001f;V.Stamina=State.Bars[3]*.001f;
+     for(TActorIterator<ASurvivalClimateDirector> It(GetWorld());It;++It){
+diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalDuel.cpp b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalDuel.cpp
+index 9968c28..5abddd3 100644
+--- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalDuel.cpp
++++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalDuel.cpp
+@@ -327,6 +327,7 @@ void ASurvivalCharacter::HitMonster(float Damage,const FVector& Impulse,bool Pro
+     if(!ArmourGone && Brain.Broken)Inventory->SetNotice(TEXT("Pancerz rozbity"));
+     DuelFeedback.Damage(DzCombat::Feedback::Kind::Dealt,Before,!Revived && Brain.Returned?0.f:Brain.Health,GetWorld()->GetTimeSeconds());
+     if(!Killed) return;
++    if(Inventory) Inventory->PracticeHero(DzHero::Battle);
+     if(DuelFrame>0){
+         KillFrame=DuelFrame;
+         FallFocus=DuelTarget->GetActorLocation()+Impulse.GetSafeNormal2D()*84.-FVector(0,0,45);
+diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalHUD.cpp b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalHUD.cpp
+index 32d34fc..303f5c8 100644
+--- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalHUD.cpp
++++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalHUD.cpp
+@@ -36,6 +36,10 @@ void ASurvivalHUD::DrawHUD()
+     // Display only real transfers and durability changes. Keep the enemy faces clear.
+     const auto* OwnerPC=GetOwningPlayerController();
+     const auto* Hero=OwnerPC?Cast<ASurvivalCharacter>(OwnerPC->GetPawn()):nullptr;
++    if(Canvas && Hero && Hero->SheetVisible()){DrawHeroSheet(*Hero);return;}
++    if(Canvas && Hero && Hero->Inventory && !Hero->MenuVisible && !Hero->bInventoryOpen &&
++        GetWorld()->GetTimeSeconds()<Hero->Inventory->TrainingUntil)
++        DrawText(Hero->Inventory->TrainingMessage,FLinearColor(.94f,.7f,.32f),24.f,Canvas->SizeY*.38f,nullptr,1.15f);
+     if(Canvas && Hero && !Hero->GearHistory.IsEmpty() && !Hero->MenuVisible &&
+         !Hero->bInventoryOpen && GetWorld()->GetTimeSeconds()<Hero->GearUntil){
+         const float Zoom=FMath::Clamp(Canvas->SizeX/1350.f,.75f,1.5f);
+@@ -425,7 +429,7 @@ void ASurvivalHUD::DrawStory(const ASurvivalCharacter& Character)
+     } else Detail=FString::Printf(TEXT("Objectives completed: %d / %d"),SurvivalStory::JournalProgress(Step),
+         SurvivalStory::JournalEnd(Step)-SurvivalStory::JournalFirst(Step));
+     DrawText(Detail,FLinearColor(.84f,.92f,.65f),X+11.f,Y+74.f,nullptr,.88f*Scale);
+-    DrawText(TEXT("J Journal | F9 Sandbox (session only) | K Armory"),FLinearColor(.66f,.74f,.72f),X+11.f,Y+99.f,nullptr,.83f*Scale);
++    DrawText(TEXT("J Dziennik | Insert Bohater | F9 Sandbox | K Zbrojownia"),FLinearColor(.66f,.74f,.72f),X+11.f,Y+99.f,nullptr,.83f*Scale);
+     if(!Expanded) return;
+     const float Room=H-140.f;
+     const int32 Rows=SurvivalStory::JournalEnd(Step)-SurvivalStory::JournalFirst(Step)+
+@@ -840,3 +844,77 @@ void ASurvivalHUD::DrawDuel(const ASurvivalCharacter& Hero)
+         }
+     }
+ }
++
++namespace DzHeroPanel {
++/** Polish text is kept out of the platform-independent checkpoint model. */
++struct Entry {const TCHAR* Name; const TCHAR* Talent; const TCHAR* Gain; const TCHAR* Effect;};
++static const Entry Rows[]={
++    {TEXT("Drwalstwo"),TEXT("Kora i popiół"),TEXT("Odbierz drewno z powalonego drzewa.  +2 PD za kłodę"),TEXT("Głód narasta wolniej")},
++    {TEXT("Górnictwo"),TEXT("Chłód żyły"),TEXT("Odbierz urobek ze skały lub złoża.  +5 PD"),TEXT("Wolniej tracisz wodę")},
++    {TEXT("Rzemiosło"),TEXT("Oszczędny ruch"),TEXT("Wykonaj przedmiot z receptury.  +2 PD za wykonanie"),TEXT("Sprint zużywa mniej wytrzymałości")},
++    {TEXT("Walka"),TEXT("Oddech ocalałego"),TEXT("Pokonaj wroga poza areną.  +10 PD"),TEXT("Szybciej odzyskujesz wytrzymałość")}
++};
++static_assert(UE_ARRAY_COUNT(Rows)==DzHero::Count,"Missing discipline description");
++
++/** Explain exactly why a selected talent cannot be purchased. */
++static FString Hint(const DzHero::Progress& P,int I,const SurvivalStory::Model& Story)
++{
++    if(Story.GetMode()!=SurvivalStory::Mode::Story) return TEXT("Rozwój dostępny w trybie fabularnym.");
++    if(!DzHero::Discovered(I,Story)) return I==DzHero::Craft?
++        TEXT("Wykonaj zadanie zbierackie mentora."):TEXT("Porozmawiaj z mentorem przy obozie.");
++    if(P.Talents[I]==2) return TEXT("Oba stopnie talentu opanowane.");
++    if(!P.Rank(I)) return TEXT("Pierwszy stopień wymaga rangi 1.");
++    if(P.Talents[I] && (P.Rank(I)<3 || P.Level()<4)) return TEXT("Drugi stopień wymaga rangi 3 i poziomu 4.");
++    if(!P.Free()) return P.Level()>=7?TEXT("Wydano wszystkie 6 punktów."):TEXT("Kolejny punkt po awansie.");
++    return TEXT("END   Naucz się na stałe   /   1 punkt za +5 pkt proc.");
++}
++}
++
++/** Draw a charcoal and tarnished brass field ledger at the viewport's limiting scale. */
++void ASurvivalHUD::DrawHeroSheet(const ASurvivalCharacter& Player)
++{
++    const auto& P=Player.Inventory->HeroStats();
++    const auto& Story=Player.Inventory->GetStory();
++    const int Selected=Player.HeroSelection;
++    const float S=FMath::Min(Canvas->SizeX/820.f,Canvas->SizeY/590.f);
++    const float X=(Canvas->SizeX-750*S)*.5f,Y=(Canvas->SizeY-540*S)*.5f;
++    const FLinearColor Gold(.92f,.61f,.25f),Ink(.019f,.017f,.014f,.98f),Bone(.87f,.82f,.7f),Ash(.54f,.56f,.5f);
++    /** Position text in ledger coordinates. */
++    const auto Label=[&](const FString& Value,float A,float B,FLinearColor Color,float Size=1.15f){
++        DrawText(Value,Color,X+A*S,Y+B*S,nullptr,Size*S);
++    };
++    DrawRect(Ink,X,Y,750*S,540*S);
++    DrawRect(Gold,X,Y,750*S,2*S);
++    Label(TEXT("KSIĘGA OCALAŁEGO"),28,21,Gold,1.55f);
++    Label(FString::Printf(TEXT("Poziom %d    /    Punkty %d"),P.Level(),P.Free()),464,24,Bone);
++    const FString XP=P.Level()==7?FString::Printf(TEXT("%d PD   /   Najwyższy poziom"),P.Total()):
++        FString::Printf(TEXT("%d / %d PD    ·    Następny poziom %d"),P.Total(),DzHero::LevelXP[P.Level()],P.Level()+1);
++    Label(XP,28,58,Bone);
++    const auto Current=Player.Vitals->GetVitals();
++    Label(FString::Printf(TEXT("Zdrowie %.0f   Wytrzymałość %.0f"),Current.Health,Current.Stamina),424,58,Ash,1.f);
++    Label(TEXT("Ranga"),280,101,Ash);
++    Label(TEXT("Praktyka"),385,101,Ash);
++    Label(TEXT("Talent"),543,101,Ash);
++    Label(TEXT("Efekt"),650,101,Ash);
++    for(int I=0;I<DzHero::Count;++I){
++        const float Top=130+I*47;
++        const int R=P.Rank(I);
++        const bool Known=DzHero::Discovered(I,Story);
++        if(Selected==I) DrawRect(FLinearColor(.16f,.09f,.04f),X+18*S,Y+Top*S,714*S,42*S);
++        const FLinearColor Tint=Known?(Selected==I?Gold:Bone):Ash;
++        Label(DzHeroPanel::Rows[I].Name,30,Top+8,Tint);
++        Label(Known?FString::Printf(TEXT("%d / 5"),R):FString(TEXT("—")),280,Top+8,Tint);
++        Label(R==5?FString(TEXT("150 MAX")):FString::Printf(TEXT("%d / %d"),P.Practice[I],DzHero::Threshold[R+1]),385,Top+8,Tint);
++        Label(FString::Printf(TEXT("%d / 2"),P.Talents[I]),543,Top+8,Tint);
++        Label(FString::Printf(TEXT("%d%%"),P.Bonus(I)),650,Top+8,Tint);
++    }
++    const auto& Row=DzHeroPanel::Rows[Selected];
++    Label(Row.Talent,30,328,Gold,1.36f);
++    Label(FString::Printf(TEXT("%s o %d%%."),Row.Effect,P.Bonus(Selected)),30,359,Bone);
++    if(P.Rank(Selected)==5) Label(TEXT("Osiągnięto najwyższą rangę."),30,390,Ash);
++    else if(DzHero::Discovered(Selected,Story)) Label(Row.Gain,30,390,Ash);
++    else Label(TEXT("Najpierw potrzebujesz wiedzy."),30,390,Ash);
++    Label(DzHeroPanel::Hint(P,Selected,Story),30,427,Gold);
++    Label(TEXT("Ranga +1 pkt proc.   •   6 punktów talentów na całą grę."),30,463,Ash,1.f);
++    Label(TEXT("[  ]   Wybór      INSERT   Zamknij      Świat nadal żyje."),30,501,Bone);
++}
+diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalHUD.h b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalHUD.h
+index 990878f..abc74ba 100644
+--- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalHUD.h
++++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalHUD.h
+@@ -18,6 +18,8 @@ public:
+     int32 LoadedFinish=-1;
+     /** Renders labeled survival bars and input hints. */
+     virtual void DrawHUD() override;
++    /** Render training, derived rates and the selected talent. */
++    void DrawHeroSheet(const ASurvivalCharacter& Player);
+ 
+     /** Resolves a mouse position into a backpack slot. */
+     int32 InventorySlotAt(float X,float Y) const;
+diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalHero.h b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalHero.h
+new file mode 100644
+index 0000000..43ce42d
+--- /dev/null
++++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalHero.h
+@@ -0,0 +1,88 @@
++#pragma once
++#include "SurvivalStoryModel.h"
++
++/** Solo hero progression. All rates are derived, never accumulated on load. */
++namespace DzHero {
++enum Path : int { Wood, Ore, Craft, Battle, Count };
++constexpr int Threshold[]={0,10,30,60,100,150};
++constexpr int LevelXP[]={0,10,30,65,140,270,450};
++constexpr int Limit=150;
++
++/** Returns the highest reached threshold, including exact boundary values. */
++template<int N> inline int Reached(int Value,const int (&Steps)[N]){
++    int I=0;
++    while(I+1<N && Value>=Steps[I+1]) ++I;
++    return I;
++}
++
++/** Mentor lessons govern discovery. Arena and sandbox practice cannot earn permanent XP. */
++inline bool Discovered(int I,const SurvivalStory::Model& Story){
++    if(I<0 || I>=Count || Story.GetMode()!=SurvivalStory::Mode::Story) return false;
++    return Story.Knows(I==Craft?SurvivalStory::Skill::FiberCraft:SurvivalStory::Skill::Gathering);
++}
++
++/** Fixed slot order is part of checkpoint version six. */
++struct Progress {
++    int Practice[Count]{};
++    int Talents[Count]{};
++
++    /** Total XP is reconstructed from independent disciplines. */
++    int Total() const {return Practice[0]+Practice[1]+Practice[2]+Practice[3];}
++    /** Overall level grants choices only. */
++    int Level() const {return 1+Reached(Total(),LevelXP);}
++    /** A discipline has five practice ranks. */
++    int Rank(int I) const {return I>=0 && I<Count?Reached(Practice[I],Threshold):0;}
++    /** Six spendable points leave two upgrades for a different build. */
++    int Free() const {
++        int Points=Level()-1;
++        if(Points>6) Points=6;
++        for(int T:Talents) Points-=T;
++        return Points;
++    }
++    /** One actual bundle, finished craft unit or defeated opponent per event. */
++    int Earn(int I,int Units,const SurvivalStory::Model& Story){
++        if(!Discovered(I,Story) || Units<=0) return 0;
++        const int Reward=I==Battle?10:(I==Craft || I==Wood)?2*(Units>75?75:Units):5;
++        int Gain=Limit-Practice[I];
++        if(Gain>Reward) Gain=Reward;
++        Practice[I]+=Gain;
++        return Gain;
++    }
++    /** Tier two requires demonstrated expertise and overall level four. */
++    bool Eligible(int I) const {
++        return I>=0 && I<Count && Free()>0 && Talents[I]<2 &&
++            (Talents[I]==0?Rank(I)>=1:Rank(I)>=3 && Level()>=4);
++    }
++    /** Reject a purchase without consuming its point. */
++    bool Train(int I){
++        if(!Eligible(I)) return false;
++        ++Talents[I];
++        return true;
++    }
++    /** Contribution in percentage points, capped at fifteen per stat. */
++    int Bonus(int I) const {return I>=0 && I<Count?Rank(I)+5*Talents[I]:0;}
++    /** Convert reductions to a duration multiplier, preserving exact depletion times. */
++    float Period(int I) const {return 100.f/(100-Bonus(I));}
++    /** Base stamina rates stay unchanged for a fresh hero. */
++    float Stamina(bool Running) const {
++        return Running?-14.f*(1.f-Bonus(Craft)*.01f):9.f*(1.f+Bonus(Battle)*.01f);
++    }
++    /** Validate bounded fields and reject impossible training combinations. */
++    bool Valid() const {
++        for(int I=0;I<Count;++I){
++            if(Practice[I]<0 || Practice[I]>Limit || Talents[I]<0 || Talents[I]>2) return false;
++            if(Talents[I] && Rank(I)<1) return false;
++            if(Talents[I]==2 && Rank(I)<3) return false;
++        }
++        if(Free()<0) return false;
++        for(int T:Talents) if(T==2 && Level()<4) return false;
++        return true;
++    }
++    /** Transfer eight bounded words using the existing checkpoint stream. */
++    template<class Archive> void Transfer(Archive& Data){
++        for(int& Value:Practice) Data.Field(Value,0,Limit);
++        for(int& Value:Talents) Data.Field(Value,0,2);
++        if(!Valid()) Data.Good=false;
++    }
++};
++}
+diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalInventoryComponent.cpp b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalInventoryComponent.cpp
+index 9a2a065..1b21fcc 100644
+--- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalInventoryComponent.cpp
++++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalInventoryComponent.cpp
+@@ -123,8 +123,12 @@ bool USurvivalInventoryComponent::SplitItem(int32 Slot)
+ /** Receives a complete loot bundle or keeps the node unchanged. */
+ SurvivalHarvest::Result USurvivalInventoryComponent::CollectHarvest(SurvivalHarvest::Node& Node)
+ {
++    const int Units=Node.GetLoot();
+     const auto Result=Node.Collect(Model);
+-    if(Result==SurvivalHarvest::Result::Collected) ReportProgress(Story.ObserveGathering(Model));
++    if(Result==SurvivalHarvest::Result::Collected) {
++        PracticeHero(Node.GetKind()==SurvivalHarvest::Kind::Tree?DzHero::Wood:DzHero::Ore,Units);
++        ReportProgress(Story.ObserveGathering(Model));
++    }
+     return Result;
+ }
+ 
+@@ -154,6 +158,7 @@ bool USurvivalInventoryComponent::Craft(int32 Index,int32 Requested)
+         SetNotice(HasIngredients(Index)?TEXT("No room for output - free a slot or reduce weight"):TEXT("Missing ingredients - check owned / required"));
+         return false;
+     }
++    PracticeHero(DzHero::Craft,Made);
+     const bool Advanced=Story.Crafted(Index);
+     SetNotice(FString::Printf(TEXT("Crafted %d x %s%s"),Made*Def.Count,*ItemName(static_cast<ESurvivalItem>(Def.Output)),
+         Advanced?TEXT("  |  Quest updated [J]"):TEXT("")));
+@@ -262,3 +267,17 @@ void USurvivalInventoryComponent::ReportProgress(bool Changed)
+     if(Changed) SetNotice(FString::Printf(TEXT("Quest updated: %s"),UTF8_TO_TCHAR(SurvivalStory::Title(Story.GetStage()))));
+ }
+ 
++
++/** Training rooms and film captures cannot generate campaign rewards. */
++void USurvivalInventoryComponent::PracticeHero(int Discipline,int Units)
++{
++    if(!GetOwner() || GetOwner()->GetNetMode()!=NM_Standalone || !GetOwner()->HasAuthority() ||
++        FParse::Param(FCommandLine::Get(),TEXT("DuelArena")) ||
++        FParse::Param(FCommandLine::Get(),TEXT("DZGroundMovie"))) return;
++    const int Before=Training.Level();
++    const int Gain=Training.Earn(Discipline,Units,Story);
++    if(!Gain || !GetWorld()) return;
++    TrainingMessage=Before!=Training.Level()?FString::Printf(TEXT("Awans na poziom %d   +1 punkt talentu   [Insert]"),Training.Level()):
++        FString::Printf(TEXT("+%d PD    [Insert] Rozwój"),Gain);
++    TrainingUntil=GetWorld()->GetTimeSeconds()+3.;
++}
+diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalInventoryComponent.h b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalInventoryComponent.h
+index 72a24d5..e54f3ba 100644
+--- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalInventoryComponent.h
++++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalInventoryComponent.h
+@@ -6,6 +6,7 @@
+ #include "SurvivalBuildModel.h"
+ #include "SurvivalEquipmentModel.h"
+ #include "SurvivalStoryModel.h"
++#include "SurvivalHero.h"
+ #include "SurvivalEquipmentVisualModel.h"
+ #include "SurvivalInventoryComponent.generated.h"
+ 
+@@ -86,6 +87,13 @@ public:
+     void TalkToMentor();
+     /** Resolves the selected item against authoritative worn slots. */
+     ESurvivalItem GetActiveVisualItem(int32 Slot,SurvivalHarvest::Tool Tool) const {return static_cast<ESurvivalItem>(SurvivalEquipmentVisual::ActiveItem(Outfit,Slot,Tool));}
++    /** Exposes immutable stats to vitals and HUD. */
++    const DzHero::Progress& HeroStats() const {return Training;}
++    /** Awards practice only in an authoritative solo world. */
++    void PracticeHero(int Discipline,int Units=1);
++    /** Ephemeral feedback, excluded from persistent saves. */
++    FString TrainingMessage;
++    double TrainingUntil=0.;
+     /** Current quest/knowledge state for HUD and integration tests. */
+     const SurvivalStory::Model& GetStory() const {return Story;}
+     /** Current carried count of a material. */
+@@ -115,6 +123,7 @@ private:
+     /** Adds a completion notice only when a real objective changed. */
+     void ReportProgress(bool Changed);
+     SurvivalStory::Model Story;
++    DzHero::Progress Training;
+     /** Earliest world time at which another serving may be used. */
+     double ServingReady=0.;
+     SurvivalInventory::Model Model;
+diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalVitalsComponent.cpp b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalVitalsComponent.cpp
+index 79bd4ea..dde579c 100644
+--- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalVitalsComponent.cpp
++++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalVitalsComponent.cpp
+@@ -1,5 +1,7 @@
+ #include "SurvivalVitalsComponent.h"
+ #include "GameFramework/Actor.h"
++#include "SurvivalCharacter.h"
++#include "SurvivalInventoryComponent.h"
+ 
+ USurvivalVitalsComponent::USurvivalVitalsComponent()
+ {
+@@ -16,15 +18,17 @@ float USurvivalVitalsComponent::Bounded(float Value)
+ void USurvivalVitalsComponent::AdvanceVitals(float DeltaSeconds, bool bSprinting)
+ {
+     if (!FMath::IsFinite(DeltaSeconds) || DeltaSeconds <= 0.f || Vitals.Health <= 0.f) return;
+-    const float FoodPeriod = FMath::IsFinite(HungerSecondsPerPoint) ? FMath::Max(HungerSecondsPerPoint,1.f) : 12.f;
+-    const float WaterPeriod = FMath::IsFinite(ThirstSecondsPerPoint) ? FMath::Max(ThirstSecondsPerPoint,1.f) : 8.f;
++    const auto* Player=Cast<ASurvivalCharacter>(GetOwner());
++    const DzHero::Progress Training=Player && Player->Inventory?Player->Inventory->HeroStats():DzHero::Progress{};
++    const float FoodPeriod = (FMath::IsFinite(HungerSecondsPerPoint) ? FMath::Max(HungerSecondsPerPoint,1.f) : 12.f)*Training.Period(DzHero::Wood);
++    const float WaterPeriod = (FMath::IsFinite(ThirstSecondsPerPoint) ? FMath::Max(ThirstSecondsPerPoint,1.f) : 8.f)*Training.Period(DzHero::Ore);
+     // Damage begins only after the first meter empties. A single event reports the final state.
+     const float SafeTime = FMath::Min(Vitals.Hunger * FoodPeriod, Vitals.Thirst * WaterPeriod);
+     const float HarmTime = FMath::Max(0.f,DeltaSeconds-SafeTime);
+     const float AliveTime = FMath::Min(DeltaSeconds,SafeTime+Vitals.Health*.5f);
+     Vitals.Hunger = Bounded(Vitals.Hunger - AliveTime / FoodPeriod);
+     Vitals.Thirst = Bounded(Vitals.Thirst - AliveTime / WaterPeriod);
+-    Vitals.Stamina = Bounded(Vitals.Stamina + AliveTime * (bSprinting ? -14.f : 9.f));
++    Vitals.Stamina = Bounded(Vitals.Stamina + AliveTime * Training.Stamina(bSprinting));
+     Vitals.Health = Bounded(Vitals.Health - HarmTime * 2.f);
+     OnVitalsUpdated.Broadcast();
+ }
+diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalWorldModel.h b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalWorldModel.h
+index 1b0d94f..87c2f44 100644
+--- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalWorldModel.h
++++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalWorldModel.h
+@@ -1,6 +1,7 @@
+ #pragma once
+ #include "SurvivalStoryModel.h"
+ #include "HousePlan.h"
++#include "SurvivalHero.h"
+ #include "SurvivalFireModel.h"
+ #include "SurvivalHarvestModel.h"
+ #include "SurvivalAvatarModel.h"
+@@ -272,6 +273,7 @@ struct Snapshot {
+     Model Pack;
+     SurvivalEquipment::Outfit Gear;
+     SurvivalStory::Model Story;
++    DzHero::Progress Hero;
+     SurvivalAvatar::Profile Look;
+     Pose Player;
+     int Bars[4]{},Seconds=0;
+@@ -282,8 +284,8 @@ struct Snapshot {
+     bool Save(Stream& S){
+         // Versions 1 and 2 retain identical layouts; v3 extends valid stage IDs only.
+         // v4 persists damage per building. All earlier records are pristine.
+-        int Version=5;
+-        S.Field(Version,1,5);
++        int Version=6;
++        S.Field(Version,1,6);
+         if(Version>=4) S.Field(BuilderKit,0,1);
+         else BuilderKit=true;
+         Codec::Player(S,Pack,Gear,Story,Look,SurvivalStory::StageLimit(Version>=4?3:Version));
+@@ -299,6 +301,9 @@ struct Snapshot {
+             if(S.Reading) List.resize(N);
+             for(auto& Obj:List) Obj.Save(S,Group,Version);
+         }
++        // Older versions have no training data. Reset even when reusing the destination.
++        if(Version>=6) Hero.Transfer(S);
++        else Hero=DzHero::Progress{};
+         return S.Good && (!S.Reading || S.Offset==S.Words.size());
+     }
+ };
