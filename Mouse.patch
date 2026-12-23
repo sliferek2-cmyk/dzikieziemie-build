@@ -1,0 +1,608 @@
+diff --git a/tests/EngineAdapter.inc b/tests/EngineAdapter.inc
+index 839c0a2..e968b55 100644
+--- a/tests/EngineAdapter.inc
++++ b/tests/EngineAdapter.inc
+@@ -59,7 +59,10 @@ struct USurvivalVitalsComponent {
+ /** Test actor with toggles for blocked inputs. */
+ struct ASurvivalCharacter {
+     bool HeroSheetOpen=false,MenuVisible=false,bStartingStyle=false,bBuildMode=false,bInventoryOpen=false,bJournalOpen=false,AttributesOpen=false,LanBound=false;
+-    int HeroSelection=0,Mode=0,HeroPreview=-1;
++    int HeroSelection=0,Mode=0,HeroPreview=-1,TreeHover=-1;
++    float TreeX=-1.f,TreeY=-1.f;
++    void TreePointer(float,float,bool);
++    void SetTreeCursor(bool Open){assert(Open==HeroSheetOpen);}
+     USurvivalInventoryComponent* Inventory{};
+     USurvivalVitalsComponent* Vitals{};
+     int GetNetMode() const{return Mode;}
+@@ -107,5 +110,22 @@ int main(){
+     C.TrainHero();C.NextDiscipline();C.TrainHero();assert(I.Training.AttributePoints()==0);
+     for(int A=0;A<4;++A){H.DrawHeroSheet(C);C.NextDiscipline();}
+     C.ToggleHeroSheet();assert(!C.SheetVisible());
++    C.ToggleHeroSheet();
++    I.Training=DzHero::Progress{};
++    I.Training.Practice[0]=100;
++    C.TreePointer(188,502,false);
++    assert(C.TreeHover==1 && C.HeroPreview==1 && I.Training.Talents[0]==0);
++    C.TreePointer(145,359,true);
++    assert(I.Training.Talents[0]==0);
++    C.TreePointer(188,502,true);C.TreePointer(188,502,true);
++    assert(I.Training.Talents[0]==1 && C.HeroPreview==1);
++    C.TreePointer(1300,740,true);assert(I.Training.Talents[0]==1);
++    C.TreePointer(145,359,false);C.TreePointer(1300,740,true);assert(I.Training.Talents[0]==2);
++    C.TreePointer(700,860,true);assert(C.AttributesOpen);
++    C.TreePointer(274,624,true); C.TreePointer(274,624,true);
++    assert(I.Training.Attributes[0]==1);
++    C.TreePointer(950,860,true);assert(!C.SheetVisible());
++    C.TreePointer(449,562,true);assert(I.Training.Attributes[1]==0);
++    std::cout<<"PASS: mouse hover, duplicate clicks, locked nodes, buy button, tabs and dismissal\n";
+     std::cout<<"PASS: input, HUD labels, practice, training and vitals (engine adapter)\n";
+ }
+diff --git a/tests/TreeTests.cpp b/tests/TreeTests.cpp
+index 88ce681..fbfd6f3 100644
+--- a/tests/TreeTests.cpp
++++ b/tests/TreeTests.cpp
+@@ -3,6 +3,7 @@
+ #include <cstdio>
+ #include <string>
+ #include <iostream>
++#include <vector>
+ #define TEXT(x) x
+ using TCHAR=char;
+ struct FLinearColor {
+@@ -43,6 +44,21 @@ int main(){
+     for(const auto& Path:DzTree::Nodes){
+         assert(Path[2].Y-125>124 && Path[2].Y-92+22<Path[2].Y-66);
+     }
++    // Check inverse layout at native, scaled, pillarboxed and letterboxed sizes.
++    for(const auto& WH:std::vector<std::pair<int,int>>{{1600,900},{1280,720},{2560,1080},{1024,768},{3840,2160}}){
++        auto [W,H]=WH;
++        const float S=std::min(W/1600.f,H/900.f);
++        for(int I=0;I<4;++I)for(int J=0;J<3;++J){
++            auto At=DzTree::Nodes[I][J];
++            assert(DzTree::Hit(DzTree::ToBoard(W*.5f+(At.X-800)*S,H*.5f+(At.Y-450)*S,W,H))==3*I+J);
++            assert(DzTree::Hit({At.X+47,At.Y})==DzTree::Outside);
++        }
++    }
++    assert(DzTree::Hit(DzTree::ToBoard(10,10,0,0))==DzTree::Outside);
++    assert(DzTree::Hit({1108,705})==DzTree::SpendButton);
++    assert(DzTree::Hit({800,850})==DzTree::PageButton);
++    assert(DzTree::Hit({890,850})==DzTree::CloseButton);
++    assert(DzTree::Hit({1090,780})==DzTree::Outside);
+     int Frames=0;
+     for(int Phase=0;Phase<3;Phase++){
+         if(Phase==1){Story.Talk(Pack);P.Practice[0]=10;}
+@@ -60,5 +76,10 @@ int main(){
+             ++Frames;
+         }
+     }
++    for(bool Traits:{false,true})for(int I=0;I<4;++I)for(int J=0;J<3;++J){
++        DzTree::Page V{P,Story,I,Traits,J,DzTree::Nodes[I][J],I*3+J};
++        Probe B;DzTree::Render(B,V);
++        assert(B.lines==87 && B.labels>=25);
++    }
+     std::cout<<"PASS: "<<Frames<<" tree states, purchase guard, captions, icons, edges and bounds\n";
+ }
+diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.cpp b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.cpp
+index dd05b0f..6b612ef 100644
+--- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.cpp
++++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.cpp
+@@ -226,6 +226,10 @@ void ASurvivalCharacter::Tick(float DeltaSeconds)
+     if(GetNetMode()==NM_Standalone && FParse::Param(FCommandLine::Get(),TEXT("DZGroundMovie"))){GroundMovie();return;}
+     if(GetNetMode()!=NM_Standalone) TickLanHero();
+     SyncOwner(DeltaSeconds);
++    if(HeroSheetOpen && IsLocallyControlled()){
++        if(!SheetVisible())ToggleHeroSheet();
++        else ReadTreePointer(false);
++    }
+     if(!bStyleStarted) StartCreator();
+     if(GetNetMode()==NM_Standalone && FParse::Param(FCommandLine::Get(),TEXT("DZValleyBattle")))ValleyBattle(DeltaSeconds);
+     static const bool Probe=FParse::Param(FCommandLine::Get(),TEXT("DZCheck"));
+@@ -298,7 +302,7 @@ bool ASurvivalCharacter::EyeView() const
+ /** Maps wheel movement to the active camera. */
+ void ASurvivalCharacter::ZoomCamera(float Value)
+ {
+-    if(bInventoryOpen) return;
++    if(bInventoryOpen || SheetVisible()) return;
+     if(bBuildMode && FMath::Abs(Value)>.01f){
+         if(BuildPointer()) ShiftPlan(Value<0?1:-1);
+         else if(!Removing) BuildQuarter=(BuildQuarter+(Value>0?1:3))%4;
+@@ -613,6 +617,7 @@ ASurvivalMentorActor* ASurvivalCharacter::FindNearbyMentor() const
+ /** The journal overlays the right side while the game continues in real time. */
+ void ASurvivalCharacter::ToggleJournal()
+ {
++    if(HeroSheetOpen) ToggleHeroSheet();
+     if(bBuildMode) ToggleBuild();
+     if(bInventoryOpen) ToggleInventory();
+     bJournalOpen=!bJournalOpen;
+@@ -639,6 +644,7 @@ void ASurvivalCharacter::EnableSandbox()
+ /** Switches input focus and mouse visibility for backpack navigation. */
+ void ASurvivalCharacter::ToggleInventory()
+ {
++    if(HeroSheetOpen) ToggleHeroSheet();
+     if(bClimbing || bStartingStyle || MenuVisible) return;
+     if(StyleRow>=0) {Appearance=PreviousStyle;StyleRow=-1;bPortrait=false;}
+     bInventoryOpen=!bInventoryOpen;
+@@ -739,6 +745,7 @@ void ASurvivalCharacter::MarkOrMove()
+ /** Selects a visible inventory cell by clicking on the Canvas HUD. */
+ void ASurvivalCharacter::InventoryClick()
+ {
++    if(HeroSheetOpen){if(SheetVisible())ReadTreePointer(true);return;}
+     if(MenuVisible){MenuAction(PanelHit(true));return;}
+     if(bClimbing)return;
+     if(!bInventoryOpen) {
+@@ -794,6 +801,7 @@ void ASurvivalCharacter::InventoryClick()
+ /** Right-click studies an eligible recipe or unequips an occupied equipment slot. */
+ void ASurvivalCharacter::InventoryUnequipClick()
+ {
++    if(HeroSheetOpen){ToggleHeroSheet();return;}
+     if(bBuildMode && GetNetMode()==NM_Standalone){if(BuildPointer()) OpenPlans(false); else Removing=!Removing;return;}
+     if(StyleRow>=0) return;
+     if(!bInventoryOpen || !Inventory || !Vitals || Vitals->GetVitals().Health<=0.f) return;
+@@ -810,9 +818,9 @@ void ASurvivalCharacter::InventoryUnequipClick()
+     if(Cell>=0) {MarkedSlot=-1;SelectSlot(Cell);UseSelected();}
+ }
+ /** Avoids turning the world camera while selecting items. */
+-void ASurvivalCharacter::LookYaw(float Value) { if(!bInventoryOpen && !BuildPointer() && !MenuVisible) AddControllerYawInput(Value); }
++void ASurvivalCharacter::LookYaw(float Value) { if(!SheetVisible() && !bInventoryOpen && !BuildPointer() && !MenuVisible) AddControllerYawInput(Value); }
+ /** Avoids tilting the world camera while selecting items. */
+-void ASurvivalCharacter::LookPitch(float Value) { if(!bInventoryOpen && !BuildPointer() && !MenuVisible) AddControllerPitchInput(Value); }
++void ASurvivalCharacter::LookPitch(float Value) { if(!SheetVisible() && !bInventoryOpen && !BuildPointer() && !MenuVisible) AddControllerPitchInput(Value); }
+ /** Avoids jumping while the backpack is open. */
+ void ASurvivalCharacter::TryJump() { if(!bClimbing && !bInventoryOpen && !bCrouchHeld && !bIsCrouched) Jump(); }
+ 
+@@ -826,7 +834,7 @@ void ASurvivalCharacter::BuilderInput()
+ {
+     auto* PC=Cast<APlayerController>(Controller);
+     if(!PC) return;
+-    const bool Cursor=MenuVisible || bInventoryOpen || BuildPointer();
++    const bool Cursor=SheetVisible() || MenuVisible || bInventoryOpen || BuildPointer();
+     PC->bShowMouseCursor=Cursor;
+     if(Cursor){
+         FInputModeGameAndUI Mode;
+@@ -839,6 +847,7 @@ void ASurvivalCharacter::BuilderInput()
+ /** Pause only the local game and preserve the creator's own pause. */
+ void ASurvivalCharacter::EscapeMenu()
+ {
++    if(HeroSheetOpen){ToggleHeroSheet();return;}
+     if(GetNetMode()!=NM_Standalone) return;
+     if(BuildPointer() && !MenuVisible){OpenPlans(false);return;}
+     MenuVisible=!MenuVisible;
+@@ -898,6 +907,7 @@ bool ASurvivalCharacter::BuildRay(FVector& Origin,FVector& Dir) const
+ /** Toggle the local construction hammer and restore normal input on exit. */
+ void ASurvivalCharacter::ToggleBuild()
+ {
++    if(HeroSheetOpen) ToggleHeroSheet();
+     if(bClimbing || bInventoryOpen || MenuVisible) return;
+     Strip=1;
+     bBuildMode=!bBuildMode;
+@@ -1468,7 +1478,7 @@ void ASurvivalCharacter::ContinueGathering()
+     auto* Node=Cast<ASurvivalHarvestActor>(HeldNode.Get());
+     if(!Node) return;
+     const auto* PC=Cast<APlayerController>(Controller);
+-    if(!PC || !PC->IsInputKeyDown(EKeys::LeftMouseButton) || bInventoryOpen || bBuildMode ||
++    if(SheetVisible() || !PC || !PC->IsInputKeyDown(EKeys::LeftMouseButton) || bInventoryOpen || bBuildMode ||
+        !Vitals || Vitals->GetVitals().Health<=0.f || !Node->CanContinue(ActiveHarvestTool()) ||
+        FindInteractionTarget()!=Node) {
+         HeldNode.Reset();
+@@ -2288,25 +2298,78 @@ void ASurvivalCharacter::CheckHeroProgress()
+         }
+         Inventory->Craft(0,3);
+     }
+-    if(Frame==20) ToggleHeroSheet();
+-    if(Frame==25 && !Reload) TrainHero();
+-    if(Frame==26) ToggleAttributes();
+-    if(Frame==27 && !Reload) TrainHero();
+-    if(Frame==28) NextDiscipline();
+-    if(Frame==29 && !Reload) TrainHero();
++    // Send real game input events to the same click action used by the player.
++    const auto Click=[&](float X,float Y){
++        SampleTreeMouse(X,Y);
++        PC->InputKey(FInputKeyEventArgs(nullptr,INPUTDEVICEID_NONE,EKeys::LeftMouseButton,IE_Pressed,1.f,false,0));
++        PC->InputKey(FInputKeyEventArgs(nullptr,INPUTDEVICEID_NONE,EKeys::LeftMouseButton,IE_Released,0.f,false,0));
++    };
++    if(Frame==17){ToggleHeroSheet();SampleTreeMouse(146,359);}
++    if(Frame==18 && !Reload) Click(146,359);
++    if(Frame==20 && !Reload){
++        TreeMouseQA=HeroSelection==0 && HeroPreview==2 && Inventory->HeroStats().Free()==1;
++        SampleTreeMouse(213,519);
++    }
++    if(Frame==22 && !Reload){
++        TreeMouseQA=TreeMouseQA && TreeHover==1 && HeroPreview==1 && Inventory->HeroStats().Free()==1;
++        FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/TEXT("Mysz.png"),false,false);
++    }
++    if((Frame==23 || Frame==25) && !Reload)Click(213,519);
++    if(Frame==27)Click(710,859);
++    if(Frame==29 && !Reload)Click(281,625);
++    if(Frame==31 && !Reload)SampleTreeMouse(460,566);
++    if(Frame==32 && !Reload)Click(1335,730);
++    if(Frame==34) {
++        TreeMouseQA=TreeMouseQA && AttributesOpen && !HeldNode.IsValid() && !CombatHeld(EKeys::LeftMouseButton);
++        UE_LOG(LogTemp,Display,TEXT("TreeMouseQA ok=%d reload=%d"),int(TreeMouseQA),int(Reload));
++    }
+     if(Frame==35 && !Reload) SaveWorld();
+     if(Frame==50){
+         const auto& P=Inventory->HeroStats();
+         const bool TraitsOk=AttributesOpen && P.Attributes[DzHero::Strength]==1 &&
+             P.Attributes[DzHero::Dexterity]==1 && P.AttributePoints()==0;
+         UE_LOG(LogTemp,Display,TEXT("TraitsQA ok=%d reload=%d"),int(TraitsOk),int(Reload));
+-        const bool Ok=TraitsOk && SheetVisible() && P.Total()==18 && P.Level()==2 && P.Free()==0 && P.Bonus(DzHero::Wood)==6;
++        const bool Ok=TreeMouseQA && TraitsOk && SheetVisible() && P.Total()==18 && P.Level()==2 && P.Free()==0 && P.Bonus(DzHero::Wood)==6;
+         UE_LOG(LogTemp,Display,TEXT("DZHeroQA ok=%d reload=%d xp=%d level=%d wood=%d"),int(Ok),int(Reload),P.Total(),P.Level(),P.Bonus(DzHero::Wood));
+         UKismetSystemLibrary::QuitGame(this,PC,EQuitPreference::Quit,false);
+     }
+ }
+ 
+-/** Keep the overlay out of menus, construction, character creation and multiplayer. */
++/** Suppress the system pointer only while the chart draws its own cursor. */
++void ASurvivalCharacter::SetTreeCursor(bool Open)
++{
++    HeldNode.Reset();
++    if(auto* PC=Cast<APlayerController>(Controller)){
++        PC->CurrentMouseCursor=Open?EMouseCursor::None:EMouseCursor::Default;
++        BuilderInput();
++    }
++}
++
++/** Resolve the same letterboxing as DrawSkillAtlas, including after a resize. */
++void ASurvivalCharacter::ReadTreePointer(bool Click)
++{
++    auto* PC=Cast<APlayerController>(Controller);
++    float X=0,Y=0;
++    if(!PC || !PointerXY(X,Y)){TreePointer(-1,-1,false);return;}
++    int32 W=0,H=0;
++    PC->GetViewportSize(W,H);
++    const auto At=DzTree::ToBoard(X,Y,W,H);
++    TreePointer(At.X,At.Y,Click);
++}
++
++/** Position the packaged test's virtual pointer using the live viewport. */
++void ASurvivalCharacter::SampleTreeMouse(float X,float Y)
++{
++    if(auto* PC=Cast<APlayerController>(Controller)){
++        int32 W=0,H=0;
++        PC->GetViewportSize(W,H);
++        const float S=FMath::Min(W/1600.f,H/900.f);
++        TestPointer=FVector2D(W*.5f+(X-800)*S,H*.5f+(Y-450)*S);
++        ReadTreePointer(false);
++    }
++}
++
++/** Keep the overlay out of menus, construction and character creation. */
+ bool ASurvivalCharacter::SheetVisible() const
+ {
+     return HeroSheetOpen && Inventory && Vitals && Vitals->GetVitals().Health>0.f &&
+@@ -2321,12 +2384,15 @@ void ASurvivalCharacter::ToggleHeroSheet()
+     HeroSheetOpen=!HeroSheetOpen;
+     if(!SheetVisible()) HeroSheetOpen=false;
+     if(!HeroSheetOpen) AttributesOpen=false;
++    TreeX=TreeY=-1.f;
++    TreeHover=-1;
++    SetTreeCursor(HeroSheetOpen);
+ }
+ 
+ /** Preserve the selected row while paging. */
+ void ASurvivalCharacter::ToggleAttributes()
+ {
+-    if(SheetVisible()){AttributesOpen=!AttributesOpen;HeroPreview=-1;}
++    if(SheetVisible()){AttributesOpen=!AttributesOpen;HeroPreview=-1;TreeHover=-1;}
+ }
+ 
+ /** PgUp previews the three symbols in order, even when the last is locked. */
+@@ -2334,20 +2400,20 @@ void ASurvivalCharacter::InspectHeroNode()
+ {
+     if(!SheetVisible()) return;
+     const int Active=HeroPreview<0?DzTree::Next(Inventory->HeroStats(),HeroSelection,AttributesOpen):HeroPreview;
+-    HeroPreview=(Active+1)%3;
++    HeroPreview=(Active+1)%3;TreeHover=-1;
+ }
+ 
+ /** Wrap around at the beginning of the skill list. */
+ void ASurvivalCharacter::PreviousDiscipline()
+ {
+-    if(SheetVisible()) HeroPreview=-1;
++    if(SheetVisible()){HeroPreview=-1;TreeHover=-1;}
+     if(SheetVisible()) HeroSelection=(HeroSelection+DzHero::Count-1)%DzHero::Count;
+ }
+ 
+ /** Wrap around at the end of the skill list. */
+ void ASurvivalCharacter::NextDiscipline()
+ {
+-    if(SheetVisible()) HeroPreview=-1;
++    if(SheetVisible()){HeroPreview=-1;TreeHover=-1;}
+     if(SheetVisible()) HeroSelection=(HeroSelection+1)%DzHero::Count;
+ }
+ 
+@@ -2355,7 +2421,7 @@ void ASurvivalCharacter::NextDiscipline()
+ void ASurvivalCharacter::TrainHero()
+ {
+     if(!SheetVisible() || !DzTree::Current(Inventory->HeroStats(),HeroSelection,AttributesOpen,HeroPreview)) return;
+-    HeroPreview=-1;
++    if(TreeHover<0) HeroPreview=-1;
+     if(GetNetMode()!=NM_Standalone){
+         const auto& P=Inventory->HeroStats();
+         ServerTrainHero(HeroSelection,AttributesOpen,AttributesOpen?P.Attributes[HeroSelection]:P.Talents[HeroSelection]);
+@@ -2366,3 +2432,25 @@ void ASurvivalCharacter::TrainHero()
+     else if(DzHero::Discovered(HeroSelection,Inventory->GetStory()))
+         Inventory->Training.Train(HeroSelection);
+ }
++
++
++/** Focus on hover, never spend on movement. Pin the clicked step even after a replicated update. */
++void ASurvivalCharacter::TreePointer(float X,float Y,bool Click)
++{
++    if(!SheetVisible() || (!Click && TreeX==X && TreeY==Y))return;
++    TreeX=X;TreeY=Y;
++    TreeHover=DzTree::Hit({X,Y});
++    const bool Node=TreeHover>=0 && TreeHover<12;
++    if(Node){
++        HeroSelection=TreeHover/3;
++        HeroPreview=TreeHover%3;
++    }
++    if(!Click)return;
++    if(TreeHover==DzTree::PageButton){ToggleAttributes();return;}
++    if(TreeHover==DzTree::CloseButton){ToggleHeroSheet();return;}
++    if(!Node && TreeHover!=DzTree::SpendButton)return;
++    const auto& P=Inventory->HeroStats();
++    if(!DzTree::CanClick(P,Inventory->GetStory(),HeroSelection,AttributesOpen,HeroPreview))return;
++    HeroPreview=DzTree::Next(P,HeroSelection,AttributesOpen);
++    TrainHero();
++}
+diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.h b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.h
+index 4e4ed2b..ad0583c 100644
+--- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.h
++++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.h
+@@ -247,6 +247,17 @@ private:
+     /** Toggle between practice and the four permanent attribute branches. */
+     void ToggleAttributes();
+     bool AttributesOpen=false;
++    /** Map the viewport or a QA mouse sample into the tree's coordinate space. */
++    void ReadTreePointer(bool Click);
++    /** Update preview only after actual pointer movement, preserving keyboard focus. */
++    void TreePointer(float X,float Y,bool Click);
++    /** Share an identical cursor lifecycle for solo and connected players. */
++    void SetTreeCursor(bool Open);
++    /** Inject a design-space sample into the normal game pointer reader for packaged tests. */
++    void SampleTreeMouse(float X,float Y);
++    float TreeX=-1.f,TreeY=-1.f;
++    int32 TreeHover=-1;
++    bool TreeMouseQA=true;
+     bool HeroSheetOpen=false;
+     /** Cycle through practice, trained and locked nodes without spending a point. */
+     void InspectHeroNode();
+diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalHUD.cpp b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalHUD.cpp
+index eed1dcb..e8fcf15 100644
+--- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalHUD.cpp
++++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalHUD.cpp
+@@ -920,7 +920,7 @@ bool ASurvivalHUD::DrawSkillAtlas(const ASurvivalCharacter& Player)
+     const float S=FMath::Min(Canvas->SizeX/1600.f,Canvas->SizeY/900.f);
+     DrawRect(FLinearColor(.006f,.009f,.011f,.94f),0,0,Canvas->SizeX,Canvas->SizeY);
+     DzTree::CanvasBrush B{*this,SkillAtlas.Get(),SkillWidths,(Canvas->SizeX-1600*S)*.5f,(Canvas->SizeY-900*S)*.5f,S};
+-    const DzTree::Page Page{Player.Inventory->HeroStats(),Player.Inventory->GetStory(),Player.HeroSelection,Player.AttributesOpen,Player.HeroPreview};
++    const DzTree::Page Page{Player.Inventory->HeroStats(),Player.Inventory->GetStory(),Player.HeroSelection,Player.AttributesOpen,Player.HeroPreview,{Player.TreeX,Player.TreeY},Player.TreeHover};
+     DzTree::Render(B,Page);
+     return true;
+ }
+diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalNetwork.cpp b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalNetwork.cpp
+index 2cec873..8a8913d 100644
+--- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalNetwork.cpp
++++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalNetwork.cpp
+@@ -238,15 +238,19 @@ void ASurvivalCharacter::CheckLanHero()
+     if(!IsLocallyControlled()) return;
+     const auto& P=Inventory->Training;
+     if(P.Total()!=XP || P.Practice[Row]!=XP || P.Level()!=(Host?2:3)) return;
+-    HeroSheetOpen=true;
++    if(!HeroSheetOpen) ToggleHeroSheet();
+     HeroSelection=Row;
+     if(!Reload && !LanSent){
+         LanSent=true;
++        // Repeat a press on the exact same socket before the guest receives its update.
+         AttributesOpen=false;
+-        TrainHero();
+-        AttributesOpen=true;
+-        TrainHero();
+-        AttributesOpen=false;
++        SampleTreeMouse(Host?188.f:389.f,Host?502.f:426.f);
++        InventoryClick();
++        InventoryClick();
++        ToggleAttributes();
++        SampleTreeMouse(Host?274.f:449.f,Host?624.f:562.f);
++        InventoryClick();
++        ToggleAttributes();
+     }
+     if(P.Talents[Row]!=1 || P.Attributes[Row]!=1 || !SheetVisible()) return;
+     if(LanCaptureTime==0.){
+@@ -256,6 +260,8 @@ void ASurvivalCharacter::CheckLanHero()
+     if(Host && GetWorld()->GetTimeSeconds()>=LanCaptureTime && LanCaptureTime>0.){
+         const FString Name=Reload?TEXT("Cechy.png"):TEXT("Umiejetnosci.png");
+         AttributesOpen=Reload;
++        if(Reload)SampleTreeMouse(477,577);
++        else SampleTreeMouse(204,514);
+         FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/Name,false,false);
+         LanCaptureTime=-1.;
+     }
+diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalTreeChoice.h b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalTreeChoice.h
+index 1ae8d84..3a75b05 100644
+--- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalTreeChoice.h
++++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalTreeChoice.h
+@@ -23,4 +23,37 @@ inline bool Available(const DzHero::Progress& P,int I,bool Traits,const Survival
+     if(!Traits) return P.Eligible(I);
+     return P.AttributePoints()>0 && P.Required(I)>0 && P.Level()>=P.Required(I);
+ }
++struct Point {float X,Y;};
++constexpr Point Nodes[4][3]={
++    {{274,624},{188,502},{145,359}},
++    {{449,562},{389,426},{375,275}},
++    {{651,562},{711,426},{725,275}},
++    {{826,624},{912,502},{955,359}}
++};
++
++/** Non-negative targets 0..11 always refer to a specific branch and step. */
++enum PointerTarget : int { Outside=-1, PageButton=12, CloseButton=13, SpendButton=14 };
++/** Invert exactly the HUD's letterboxed 1600x900 transform. */
++inline Point ToBoard(float X,float Y,int Width,int Height){
++    if(Width<=0 || Height<=0 || X<0 || Y<0 || X>=Width || Y>=Height)return {-1,-1};
++    const float S=Width/1600.f<Height/900.f?Width/1600.f:Height/900.f;
++    return {(X-Width*.5f)/S+800.f,(Y-Height*.5f)/S+450.f};
++}
++/** Hit-test in design pixels. Ignore black bars, connector strokes and non-interactive labels. */
++inline int Hit(Point At){
++    if(At.Y>=833 && At.Y<885){
++        if(At.X>=613 && At.X<832)return PageButton;
++        if(At.X>=851 && At.X<1064)return CloseButton;
++    }
++    if(At.X>=1108 && At.X<1522 && At.Y>=705 && At.Y<758)return SpendButton;
++    for(int I=0;I<4;I++)for(int J=0;J<3;J++){
++        const float Dx=At.X-Nodes[I][J].X,Dy=At.Y-Nodes[I][J].Y;
++        if(Dx*Dx+Dy*Dy<=46.f*46.f)return I*3+J;
++    }
++    return Outside;
++}
++/** Click the offered step only. A second press on the old socket cannot buy the next one. */
++inline bool CanClick(const DzHero::Progress& P,const SurvivalStory::Model& Story,int Row,bool Traits,int Preview){
++    return Row>=0 && Row<4 && Current(P,Row,Traits,Preview) && Available(P,Row,Traits,Story);
++}
+ }
+diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalTreeView.h b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalTreeView.h
+index eeb09be..b3371b8 100644
+--- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalTreeView.h
++++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalTreeView.h
+@@ -3,13 +3,6 @@
+ 
+ /** Layout in virtual 1600 by 900 coordinates. All text is live and draws from the same model as End. */
+ namespace DzTree {
+-struct Point {float X,Y;};
+-constexpr Point Nodes[4][3]={
+-    {{274,624},{188,502},{145,359}},
+-    {{449,562},{389,426},{375,275}},
+-    {{651,562},{711,426},{725,275}},
+-    {{826,624},{912,502},{955,359}}
+-};
+ struct Lore {const TCHAR* Name; const TCHAR* NodesText[3]; const TCHAR* First; const TCHAR* Second;};
+ static const Lore Book[]={
+     {TEXT("Drwalstwo"),{TEXT("Ślad siekiery"),TEXT("Kora i popiół"),TEXT("Ogień pod korą")},TEXT("Gdy ogień przygasa, nawet kora"),TEXT("może dać siłę do marszu.")},
+@@ -28,6 +21,8 @@ struct Page {
+     int I;
+     bool Traits;
+     int Preview;
++    Point Mouse{-1,-1};
++    int Hover=Outside;
+     /** Resolve the default selection to the next tier or the final owned tier. */
+     int Focus() const {return Preview<0?Next(P,I,Traits):Preview;}
+     /** Get the chapter offset in the illustrated book. */
+@@ -42,7 +37,7 @@ struct Page {
+             return !Traits && I==DzHero::Craft?TEXT("Zbierz 6 drewna i 6 kory dla mentora."):TEXT("Porozmawiaj z mentorem.");
+         if(Focus()<Owned(P,I,Traits,Story)) return TEXT("Ten węzeł już znasz.");
+         if(Focus()>Next(P,I,Traits))return TEXT("Najpierw poznaj poprzedni węzeł.");
+-        if(Ready())return TEXT("END    •    Wydaj 1 punkt na stałe");
++        if(Ready())return TEXT("LPM    •    Wydaj 1 punkt na stałe");
+         if(Traits && P.Level()<P.Required(I))return FString::Printf(TEXT("Wymagany poziom %d."),P.Required(I));
+         if(!Traits && Focus()==1 && P.Rank(I)<1)return TEXT("Zdobądź rangę 1 w tej dziedzinie.");
+         if(!Traits && Focus()==2 && (P.Rank(I)<3 || P.Level()<4))return TEXT("Potrzebujesz rangi 3 i poziomu 4.");
+@@ -130,12 +125,23 @@ template<class Brush> void Branch(Brush& B,const Page& V,int I){
+         const int State=J<Has?1:(J==Has && Available(V.P,I,V.Traits,V.Story)?2:0);
+         const auto Tint=State==1?Gold:(State==2?Patina:(Focus?Bone:Dim));
+         const float Size=Focus?114.f:91.f;
++        const bool Over=V.Hover==3*I+J;
++        if(Over){
++            const auto Accent=State==2?Patina:Gold;
++            B.Icon(28,D.X,D.Y,229,Accent);
++            B.Icon(29,D.X,D.Y,143,Accent);
++            for(int Side:{-1,1}){
++                const float X=D.X+Side*75;
++                B.Line(X+Side*9,D.Y-7,X,D.Y,Accent,3);
++                B.Line(X+Side*9,D.Y+7,X,D.Y,Accent,3);
++            }
++        }
+         if(Focus){
+             B.Icon(28,D.X,D.Y,190,FLinearColor(.9f,.46f,.11f,.66f));
+-            B.Icon(29,D.X,D.Y,132,Gold);
++            B.Icon(29,D.X,D.Y,132,Over?Bone:Gold);
+         }
+         B.Icon(24+State,D.X,D.Y,Size,FLinearColor::White);
+-        B.Icon(Entry*3+J,D.X,D.Y,Size*1.17f,Tint);
++        B.Icon(Entry*3+J,D.X,D.Y,Size*1.17f,Over?Bone:Tint);
+         if(State==1)B.Icon(23,D.X+30,D.Y+30,33,Gold);
+     }
+ }
+@@ -171,9 +177,46 @@ template<class Brush> void Detail(Brush& B,const Page& V){
+         B.Text(FString::Printf(TEXT("Od poziomu %d"),1+2*J),1514,641,19,Gold,0,2);
+     }
+     B.Bar(1108,705,414,53,V.Ready()?FLinearColor(.035f,.127f,.108f):Shadow);
++    if(V.Hover==SpendButton && V.Ready())B.Bar(1108,754,414,4,Patina);
+     B.Text(V.Hint(),1315,718,20,V.Ready()?Patina:Bone,0,1,388);
+ }
+ 
++/** Draw a short, stable tooltip between the inner branches, away from the mouse. */
++template<class Brush> void Tooltip(Brush& B,const Page& V){
++    if(V.Hover<0 || V.Hover>=12)return;
++    const bool Learned=V.Focus()<Owned(V.P,V.I,V.Traits,V.Story);
++    const auto Color=V.Ready()?Patina:(Learned?Gold:Dim);
++    B.Bar(446,331,208,70,Shadow);
++    B.Bar(446,331,208,2,Color);
++    B.Bar(446,399,208,2,Color);
++    B.Text(Book[V.Entry(V.I)].NodesText[V.Focus()],550,341,19,Bone,1,1,192);
++    B.Text(V.Ready()?TEXT("LPM   •   1 punkt"):(Learned?TEXT("Poznane"):TEXT("Zablokowane")),550,372,16,Color,0,1);
++}
++/** Draw the same game cursor during normal play and packaged offscreen tests. */
++template<class Brush> void Cursor(Brush& B,const Page& V){
++    const float X=V.Mouse.X,Y=V.Mouse.Y;
++    if(X<0 || Y<0 || X>=1600 || Y>=900)return;
++    for(int Pass=0;Pass<2;++Pass){
++        const auto Color=Pass?Bone:Shadow;
++        const float W=Pass?2.5f:6.f;
++        B.Line(X,Y,X+4,Y+24,Color,W);
++        B.Line(X+4,Y+24,X+10,Y+16,Color,W);
++        B.Line(X+10,Y+16,X+21,Y+15,Color,W);
++        B.Line(X+21,Y+15,X,Y,Color,W);
++        B.Line(X+10,Y+16,X+17,Y+27,Color,W);
++    }
++    B.Line(X+4,Y+6,X+7,Y+15,Gold,3);
++}
++/** Give page navigation and dismissal distinct mouse targets. */
++template<class Brush> void Footer(Brush& B,const Page& V){
++    B.Text(TEXT("[  ]  Gałąź    PgUp  Węzeł    LPM / End  Rozwiń"),52,845,19,Bone,0,0,542);
++    B.Bar(613,833,219,52,V.Hover==PageButton?Wire:Shadow);
++    B.Bar(851,833,213,52,V.Hover==CloseButton?Wire:Shadow);
++    B.Text(V.Traits?TEXT("PgDn   Talenty"):TEXT("PgDn   Cechy"),723,845,19,Gold,0,1);
++    B.Text(TEXT("PPM   Zamknij"),957,845,19,Bone,0,1);
++    B.Text(TEXT("Świat nie zatrzymuje się."),1546,842,20,Dim,1,2);
++}
++
+ /** Render the complete chart, using a single texture and no network-side state. */
+ template<class Brush> void Render(Brush& B,const Page& V){
+     B.Backdrop();
+@@ -184,11 +227,8 @@ template<class Brush> void Render(Brush& B,const Page& V){
+     B.Icon(27,550,727,109,FLinearColor::White);
+     B.Icon(2,550,727,119,Gold);
+     Detail(B,V);
+-    B.Text(TEXT("[  ]    Gałąź"),53,844,20,Bone);
+-    B.Text(TEXT("PgUp    Węzeł"),231,844,20,Bone);
+-    B.Text(V.Traits?TEXT("PgDn    Talenty"):TEXT("PgDn    Cechy"),418,844,20,Bone);
+-    B.Text(TEXT("End    Rozwiń"),625,844,20,Gold);
+-    B.Text(TEXT("Insert    Zamknij"),815,844,20,Bone);
+-    B.Text(TEXT("Świat nie zatrzymuje się."),1546,842,20,Dim,1,2);
++    Footer(B,V);
++    Tooltip(B,V);
++    Cursor(B,V);
+ }
+ }
+diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalValleyBattle.cpp b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalValleyBattle.cpp
+index e5469fc..e05dc70 100644
+--- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalValleyBattle.cpp
++++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalValleyBattle.cpp
+@@ -101,6 +101,7 @@ void ASurvivalCharacter::BattleInput(ASurvivalBrood* Subject,int32 Nearby)
+ /** The automated player uses the same actions without depending on OS focus. */
+ bool ASurvivalCharacter::CombatHeld(FKey Key)const
+ {
++    if(SheetVisible() && Key.IsMouseButton())return false;
+     if(BattleLive)return BattleKeys.Contains(Key);
+     const auto* PC=Cast<APlayerController>(Controller);
+     return PC && PC->IsInputKeyDown(Key);
+@@ -109,6 +110,7 @@ bool ASurvivalCharacter::CombatHeld(FKey Key)const
+ /** Keep held movement separate from single-press combat actions. */
+ bool ASurvivalCharacter::CombatPressed(FKey Key)const
+ {
++    if(SheetVisible() && Key.IsMouseButton())return false;
+     if(BattleLive)return BattleKeys.Contains(Key) && !PreviousBattleKeys.Contains(Key);
+     const auto* PC=Cast<APlayerController>(Controller);
+     return PC && PC->WasInputKeyJustPressed(Key);
