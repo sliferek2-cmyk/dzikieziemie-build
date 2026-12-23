@@ -1,0 +1,37 @@
+name: DZ storage
+on:
+  push:
+    branches: ['codex/valley-battle-ba7d9f4e']
+    paths: ['.github/workflows/dz-inspect.yml']
+permissions:
+  contents: read
+jobs:
+  storage:
+    if: github.event.before == '298b2c9ecd43f5131a107b6989277d54e4f88fbc'
+    runs-on: [self-hosted, Windows, X64, ue59]
+    steps:
+      - shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $log = Join-Path $env:RUNNER_TEMP "storage-$env:GITHUB_RUN_ID.txt"
+          "STATS=$log" >> $env:GITHUB_ENV
+          function Record([string]$Line) { $Line | Out-File -LiteralPath $log -Append -Encoding utf8 }
+          # Inventory only project build, temp and cache roots; flag saves and reparse points.
+          foreach($root in 'D:\DZBuilds','D:\DZTemp','D:\DZCache'){
+            foreach($d in Get-ChildItem -LiteralPath $root -Directory -Force){
+              if($d.Attributes -band 1024){continue}
+              foreach($part in Get-ChildItem -LiteralPath $d.FullName -Force){
+                if($part.Attributes -band 1024){continue}
+                $all=@(Get-ChildItem -LiteralPath $part.FullName -Force -Recurse)
+                $size=($all | Where-Object {!$_.PSIsContainer} | Measure-Object Length -Sum).Sum
+                $saves=@($all | Where-Object {$_.Extension -eq '.sav' -or ($_.Attributes -band 1024)})
+                Record "$($d.FullName)\$($part.Name) $size savesLinks=$($saves.Count)"
+              }
+            }
+          }
+          foreach ($d in 'C','D') { Record "$d $((Get-PSDrive $d).Free)" }
+      - uses: actions/upload-artifact@v4
+        if: always() && env.STATS != ''
+        with:
+          name: storage
+          path: ${{ env.STATS }}
