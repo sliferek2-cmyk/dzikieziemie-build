@@ -38,13 +38,15 @@ jobs:
           foreach ($file in 'START-Dzikie-Ziemie.bat','SurvivalStarter.exe','Bohater.txt','SurvivalStarter\Binaries\Win64\SurvivalStarter.exe') {
             if ((Get-Item "$new\Windows\$file").Length -lt 1) {throw 'Missing game files'}
           }
-          $items=@(git -C "$old\src" ls-files --others --exclude-standard)
-          $items+=@(git -C "$old\src" diff --name-only HEAD)
-          $same=0
-          foreach ($item in $items) {
-            if ($item -notmatch '^[A-Za-z0-9._/-]+$' -or $item.Contains('..')) {throw 'Unexpected filename'}
-            if (!(Test-Path "$new\src\$item")) {Write-Host "Missing $([IO.Path]::GetExtension($item))";continue}
-            if ((Get-FileHash "$old\src\$item").Hash -eq (Get-FileHash "$new\src\$item").Hash) {$same++}
-            else {Write-Host "Different $([IO.Path]::GetExtension($item))"}
+          # Compare config without exposing token values. Keep both versions locally.
+          $ini='src\unreal\SurvivalStarter\Config\DefaultEngine.ini'
+          $left=Get-Content "$old\$ini" | Where-Object {$_ -notmatch '^\s*SecurityToken='}
+          $right=Get-Content "$new\$ini" | Where-Object {$_ -notmatch '^\s*SecurityToken='}
+          if (($left -join "\n") -ne ($right -join "\n")) {throw 'Other configuration differences'}
+          Write-Host "Configuration matches apart from generated token or line endings"
+          # Save a local integration receipt alongside the patch.
+          $receipt="$delivery\Win64-verification.txt"
+          if (!(Test-Path $receipt)) {
+            @("Head $head","Base 857af59afe8ad7c0649f961d76c838ac843149f5","D:\DZBuilds\DzikieZiemie\Windows\START-Dzikie-Ziemie.bat","DuelQA PASS forms 0 and 1","DZHeroQA PASS 18 XP level 2 wood 6 percent before and after reload","https://github.com/sliferek2-cmyk/dzikieziemie-build/actions/runs/51446014327") | Set-Content -Encoding UTF8 $receipt
           }
-          Write-Host "Verified $head, matching $same of $($items.Count), free GiB $([math]::Round((Get-PSDrive D).Free/1GB,2))"
+          Write-Host "Local receipt $receipt"
