@@ -58,10 +58,10 @@ index fc0bebc..bb81d2f 100644
                              "-fsanitize=undefined", "-fno-sanitize-recover=all",
 diff --git a/tests/TreeTests.cpp b/tests/TreeTests.cpp
 new file mode 100644
-index 0000000..5a036eb
+index 0000000..88ce681
 --- /dev/null
 +++ b/tests/TreeTests.cpp
-@@ -0,0 +1,60 @@
+@@ -0,0 +1,64 @@
 +/** Test the production chart layout without requiring an Unreal graphics device. */
 +#include <cassert>
 +#include <cstdio>
@@ -103,6 +103,10 @@ index 0000000..5a036eb
 +    SurvivalInventory::Model Pack;
 +    Story.Begin();
 +    DzHero::Progress P;
++    // Leave room for the label plus the full 132-pixel selection halo.
++    for(const auto& Path:DzTree::Nodes){
++        assert(Path[2].Y-125>124 && Path[2].Y-92+22<Path[2].Y-66);
++    }
 +    int Frames=0;
 +    for(int Phase=0;Phase<3;Phase++){
 +        if(Phase==1){Story.Talk(Pack);P.Practice[0]=10;}
@@ -122,6 +126,20 @@ index 0000000..5a036eb
 +    }
 +    std::cout<<"PASS: "<<Frames<<" tree states, purchase guard, captions, icons, edges and bounds\n";
 +}
+diff --git a/unreal/SurvivalStarter/Build-Demo8.ps1 b/unreal/SurvivalStarter/Build-Demo8.ps1
+index 395766a..a94282a 100644
+--- a/unreal/SurvivalStarter/Build-Demo8.ps1
++++ b/unreal/SurvivalStarter/Build-Demo8.ps1
+@@ -59,4 +59,9 @@ foreach ($Start in @{'0-Dom-50m2'='SurvivalMap -Dom50'; '1-Dolina'='SurvivalMap'
+ Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Demo8-sterowanie.txt') -Destination (Join-Path $Game 'CZYTAJ.txt') -Force
+ Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Demo8-assets.md') -Destination $Game -Force
+ Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Bestiary-Credits.txt') -Destination $Game -Force
++# Build the illustrated skill tree on Windows without requiring a separate editor import.
++if (!('SkillArt' -as [type])) {
++    Add-Type -TypeDefinition (Get-Content (Join-Path $PSScriptRoot 'Tools\SkillArt.cs') -Raw -Encoding UTF8) -ReferencedAssemblies System.Drawing
++}
++(New-Object SkillArt).Build((Join-Path $Content 'SkillArt.bgra'))
+ Write-Output "DEMO8 OK $Game"
 diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.cpp b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.cpp
 index 7547c2d..dd05b0f 100644
 --- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.cpp
@@ -358,10 +376,10 @@ index 0000000..1ae8d84
 +}
 diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalTreeView.h b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalTreeView.h
 new file mode 100644
-index 0000000..6d86a22
+index 0000000..eeb09be
 --- /dev/null
 +++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalTreeView.h
-@@ -0,0 +1,193 @@
+@@ -0,0 +1,194 @@
 +#pragma once
 +#include "SurvivalTreeChoice.h"
 +
@@ -409,7 +427,7 @@ index 0000000..6d86a22
 +        if(Ready())return TEXT("END    •    Wydaj 1 punkt na stałe");
 +        if(Traits && P.Level()<P.Required(I))return FString::Printf(TEXT("Wymagany poziom %d."),P.Required(I));
 +        if(!Traits && Focus()==1 && P.Rank(I)<1)return TEXT("Zdobądź rangę 1 w tej dziedzinie.");
-+        if(!Traits && Focus()==2 && (P.Rank(I)<3 || P.Level()<4))return TEXT("Wymagane ranga 3 i poziom 4.");
++        if(!Traits && Focus()==2 && (P.Rank(I)<3 || P.Level()<4))return TEXT("Potrzebujesz rangi 3 i poziomu 4.");
 +        return P.Level()==7?TEXT("Brak wolnych punktów."):TEXT("Kolejny punkt po awansie.");
 +    }
 +    /** Show the selected tier's cumulative bonus with no stacking of previous tiers. */
@@ -485,9 +503,9 @@ index 0000000..6d86a22
 +    const bool Chosen=V.I==I;
 +    const int Entry=V.Entry(I);
 +    const Point Tip=Nodes[I][2];
-+    B.Text(Book[Entry].Name,Tip.X,Tip.Y-103,25,Chosen?Gold:Bone,1,1,230);
++    B.Text(Book[Entry].Name,Tip.X,Tip.Y-125,25,Chosen?Gold:Bone,1,1,230);
 +    const auto Caption=V.Traits?FString::Printf(TEXT("Stopień %d / 3"),Has):FString::Printf(TEXT("Ranga %d / 5"),V.P.Rank(I));
-+    B.Text(Caption,Tip.X,Tip.Y-70,16,Chosen?Gold:Dim,0,1);
++    B.Text(Caption,Tip.X,Tip.Y-92,16,Chosen?Gold:Dim,0,1);
 +    for(int J=0;J<3;J++){
 +        const Point D=Nodes[I][J];
 +        const bool Focus=Chosen && V.Focus()==J;
@@ -521,17 +539,18 @@ index 0000000..6d86a22
 +    B.Bar(1120,501,390,1,Wire);
 +    B.Text(V.Traits?FString::Printf(TEXT("STOPIEŃ %d   /   3"),J+1):
 +        (J?FString::Printf(TEXT("TALENT %d   /   2"),J):FString(TEXT("PRAKTYKA"))),1115,522,16,Gold);
++    if(J>=Has) B.Text(TEXT("PO ROZWINIĘCIU"),1514,522,15,Dim,0,2);
 +    B.Text(V.Effect(),1115,552,22,Bone,0,0,398);
 +    B.Text(V.Detail(),1115,586,19,Dim,0,0,396);
 +    if(!V.Traits){
 +        const int R=V.P.Rank(I),Goal=R<5?DzHero::Threshold[R+1]:150;
 +        B.Text(FString::Printf(TEXT("Praktyka   %d / %d PD"),V.P.Practice[I],Goal),1115,638,18,Bone);
-+        B.Text(FString::Printf(TEXT("Teraz  %d%%"),V.P.Bonus(I)),1514,638,18,Gold,0,2);
++        B.Text(FString::Printf(TEXT("Aktywne  %d%%"),V.P.Bonus(I)),1514,638,18,Gold,0,2);
 +        B.Bar(1115,674,398,4,Wire);
 +        if(V.P.Practice[I])B.Bar(1115,674,398.f*V.P.Practice[I]/Goal,4,Gold);
 +    }else{
 +        B.Text(FString::Printf(TEXT("Stopień %d / 3"),Has),1115,641,19,Bone);
-+        B.Text(FString::Printf(TEXT("Poziom od %d"),1+2*J),1514,641,19,Gold,0,2);
++        B.Text(FString::Printf(TEXT("Od poziomu %d"),1+2*J),1514,641,19,Gold,0,2);
 +    }
 +    B.Bar(1108,705,414,53,V.Ready()?FLinearColor(.035f,.127f,.108f):Shadow);
 +    B.Text(V.Hint(),1315,718,20,V.Ready()?Patina:Bone,0,1,388);
@@ -557,7 +576,7 @@ index 0000000..6d86a22
 +}
 diff --git a/unreal/SurvivalStarter/Tools/SkillArt.cs b/unreal/SurvivalStarter/Tools/SkillArt.cs
 new file mode 100644
-index 0000000..408d50a
+index 0000000..3d4d7ab
 --- /dev/null
 +++ b/unreal/SurvivalStarter/Tools/SkillArt.cs
 @@ -0,0 +1,193 @@
@@ -697,7 +716,7 @@ index 0000000..408d50a
 +            case 10: for(int j=0;j<2;j++){g.ScaleTransform(-1,1);Line(c,4,-22,24,16,-14,22,-25,11,-18,-14,10);Line(c,4,-22,4,-3,22);}break;
 +            case 11: Line(c,4,-12,15,-21,9,-23,-10,-13,-23,0,-27,14,-23,23,-10,21,9,12,15,12,24,-12,24,-12,15);Ring(c,-10,-3,5,4);Ring(c,10,-3,5,4);Line(c,3,-4,15,-4,22);Line(c,3,4,15,4,22);break;
 +            case 12: Line(c,4,-18,25,16,-19,24,-27,22,-12,-11,19);Line(c,4,-23,2,1,24);break;
-+            case 13: Line(c,4,0,-28,0,26,-19,8,0,17,19,8,0,26);Line(c,4,-20,-12,20,-12);Ring(c,0,-21,6,3);break;
++            case 13: Line(c,4,-14,24,-14,14,-23,0,-23,-15,-16,-19,-13,-10,-13,-23,-5,-26,-3,-12,-3,-24,5,-25,7,-10,8,-20,16,-19,16,-4,23,-7,22,3,14,15,14,24,-14,24);Line(c,4,14,14,-14,14);Line(c,3,16,-3,4,-3,0,4,8,6);break;
 +            case 14: Line(c,4,-24,14,-5,-25,0,-5,12,-16,5,5,23,0,-4,27,-2,10,-24,14);break;
 +            case 15: Line(c,4,-23,-25,-7,-17,5,0,-7,17,-23,25,-23,-25);Line(c,3,-30,0,28,0,18,-9,28,0,18,9);break;
 +            case 16: Line(c,4,-21,26,13,-12,19,-28,4,-22,-14,3,-18,17,4,13,16,-6,2,-4);break;
