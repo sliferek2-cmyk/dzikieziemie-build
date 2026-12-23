@@ -1,0 +1,38 @@
+name: DZ verify installed version
+on:
+  push:
+    branches: [codex/dz-local-hero-857a]
+    paths: [.github/workflows/base-traits.yml]
+permissions: {}
+jobs:
+  package:
+    runs-on: [self-hosted, Windows, X64, ue59]
+    timeout-minutes: 120
+    concurrency: dz-win64-local
+    steps:
+      - name: Verify installed sources and assets on D
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          # Refuse to traverse links when pruning generated output.
+          function Assert-PlainTree([string]$Path) {
+            $q=New-Object System.Collections.Queue
+            $q.Enqueue((Get-Item -Force -LiteralPath $Path))
+            while ($q.Count) {
+              $item=$q.Dequeue()
+              if ($item.Attributes -band 1024) {throw 'Linked item in build'}
+              if ($item.PSIsContainer) {
+                foreach ($child in Get-ChildItem -LiteralPath $item.FullName -Force) {$q.Enqueue($child)}
+              }
+            }
+          }
+          $root='D:\DZBuilds'
+          # Verify only the managed demo and the dedicated QA slots.
+          $good="$root\DzikieZiemie"
+          Assert-PlainTree $good
+          $head=git -C "$good\src" rev-parse HEAD
+          if ($head -ne '095ad65fa721415fa206bf4d29b2ed2356db1188') {throw 'Unexpected base'}
+          $changes=git -C "$good\src" diff --name-only HEAD
+          $untracked=git -C "$good\src" ls-files --others --exclude-standard
+          $slots=@(Get-ChildItem "$good\Windows" -Recurse -Filter 'DZ_HeroQA_*.sav')
+          Write-Host "Base $head changes $(@($changes).Count) extras $(@($untracked).Count) QA slots $($slots.Count) free GiB $([math]::Floor((Get-PSDrive D).Free/1GB))"
