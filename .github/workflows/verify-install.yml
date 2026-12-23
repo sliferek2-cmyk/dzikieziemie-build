@@ -28,25 +28,28 @@ jobs:
           }
           $root='D:\DZBuilds'
           $new="$root\DzikieZiemie"
-          $old="$root\Previous-51446014327"
-          $delivery="$root\Changes\51446014327"
+          $old="$root\Previous-51448137776"
+          $delivery="$root\Changes\51448137776"
           foreach ($dir in $new,$old,$delivery) {Assert-PlainTree $dir}
           $head=git -C "$new\src" rev-parse HEAD
-          if ($head -ne '095ad65fa721415fa206bf4d29b2ed2356db1188' -or (Get-Content "$new\Windows\revision.txt" -First 1) -ne $head) {throw 'Installed version mismatch'}
-          git -C "$new\src" apply --reverse --check "$delivery\HeroWin64.patch"
+          if ($head -ne '47f446519fb3464e78df9f61e500666605e694fe' -or (Get-Content "$new\Windows\revision.txt" -First 1) -ne $head) {throw 'Installed version mismatch'}
+          git -C "$new\src" apply --reverse --check "$delivery\Traits.patch"
           if ($LASTEXITCODE) {throw 'Installed source check failed'}
           foreach ($file in 'START-Dzikie-Ziemie.bat','SurvivalStarter.exe','Bohater.txt','SurvivalStarter\Binaries\Win64\SurvivalStarter.exe') {
             if ((Get-Item "$new\Windows\$file").Length -lt 1) {throw 'Missing game files'}
           }
-          # Compare config without exposing token values. Keep both versions locally.
+          if ((Get-FileHash "$delivery\Cechy.txt").Hash -ne (Get-FileHash "$new\Windows\Bohater.txt").Hash) {throw 'Guide mismatch'}
           $ini='src\unreal\SurvivalStarter\Config\DefaultEngine.ini'
           $left=Get-Content "$old\$ini" | Where-Object {$_ -notmatch '^\s*SecurityToken='}
           $right=Get-Content "$new\$ini" | Where-Object {$_ -notmatch '^\s*SecurityToken='}
           if (($left -join "\n") -ne ($right -join "\n")) {throw 'Other configuration differences'}
-          Write-Host "Configuration matches apart from generated token or line endings"
-          # Save a local integration receipt alongside the patch.
-          $receipt="$delivery\Win64-verification.txt"
-          if (!(Test-Path $receipt)) {
-            @("Head $head","Base 857af59afe8ad7c0649f961d76c838ac843149f5","D:\DZBuilds\DzikieZiemie\Windows\START-Dzikie-Ziemie.bat","DuelQA PASS forms 0 and 1","DZHeroQA PASS 18 XP level 2 wood 6 percent before and after reload","https://github.com/sliferek2-cmyk/dzikieziemie-build/actions/runs/51446014327") | Set-Content -Encoding UTF8 $receipt
+          $items=@(git -C "$old\src" ls-files --others --exclude-standard)
+          $items+=@(git -C "$old\src" diff --name-only HEAD)
+          $same=0
+          foreach ($item in $items) {
+            if ($item -notmatch '^[A-Za-z0-9._/-]+$' -or $item.Contains('..')) {throw 'Unexpected filename'}
+            if (!(Test-Path "$new\src\$item")) {Write-Host "Missing $([IO.Path]::GetExtension($item))";continue}
+            if ((Get-FileHash "$old\src\$item").Hash -eq (Get-FileHash "$new\src\$item").Hash) {$same++}
+            else {Write-Host "Different $([IO.Path]::GetExtension($item))"}
           }
-          Write-Host "Local receipt $receipt"
+          Write-Host "Verified $head, matching $same of $($items.Count), free GiB $([math]::Round((Get-PSDrive D).Free/1GB,2))"
