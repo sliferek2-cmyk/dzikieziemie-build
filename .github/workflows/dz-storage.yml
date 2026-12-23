@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   storage:
-    if: github.event.before == '9a7f83c5a3424d79a4df14ff93d4c3c5897c68e1'
+    if: github.event.before == '96ab72a4f4fe05edc4de2b4e84919943fd6973d2'
     runs-on: [self-hosted, Windows, X64, ue59]
     steps:
       - shell: powershell
@@ -117,14 +117,24 @@ jobs:
             $edits=@(git --no-optional-locks -C $dir status --porcelain --untracked-files=normal --ignored)
             if($LASTEXITCODE -ne 0){throw 'Status failed'}
             $foreign=@($edits | Where-Object {$_ -notmatch '^(\?\?|!!) unreal/SurvivalStarter/(Binaries|Intermediate|Saved|DerivedDataCache|Content/SurvivalArt|Art/__pycache__)(/|$)'})
-            if($foreign.Count){
-              Record "PROTECTED $name $($foreign.Count) $($foreign[0])"
-              foreach($part in 'Binaries','Intermediate','DerivedDataCache','Saved\ValleyBattle','Saved\SurvivalArtSources','Saved\Logs'){
-                $path=Join-Path $unreal $part
-                if((Test-Path $path) -and !($edits | Where-Object {$_ -match '^[^?!]' })){Remove-Item -LiteralPath $path -Recurse -Force}
-              }
-              continue
+            # Keep the exact modified files and an index of their original revisions.
+            $backup="D:\DZBuilds\LocalChanges\$name"
+            if((Test-Path $backup) -or ($foreign | Where-Object {$_ -notmatch '^( M|\?\?|!!) '})){Record "KEEP $name $foreign";continue}
+            $paths=@(git -c core.quotepath=false -C $dir ls-files --modified --others)
+            if($LASTEXITCODE -ne 0){throw 'Index read failed'}
+            $keep=@($paths | Where-Object {$_ -notmatch '^unreal/SurvivalStarter/(Binaries|Intermediate|Saved|DerivedDataCache|Content/SurvivalArt|Art/__pycache__)/'})
+            if(!$keep.Count -or ($keep | Where-Object {$_ -match '(^/|:|\.\.|\\|")'})){Record "REVIEW $name";continue}
+            if((Test-Path 'D:\DZBuilds\LocalChanges') -and ((Get-Item 'D:\DZBuilds\LocalChanges').Attributes -band 1024)){throw 'Invalid backup path'}
+            [IO.Directory]::CreateDirectory($backup) | Out-Null
+            Set-Content -LiteralPath "$backup\revision.txt" -Value $sha -Encoding Ascii
+            foreach($rel in $keep){
+              $original=Join-Path $dir $rel
+              $copy=Join-Path $backup $rel
+              [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($copy)) | Out-Null
+              Copy-Item -LiteralPath $original -Destination $copy
+              if((Get-FileHash -LiteralPath $original).Hash -ne (Get-FileHash -LiteralPath $copy).Hash){throw 'Backup mismatch'}
             }
+            Record "BACKUP $name $($keep.Count) $($keep[-1])"
             Remove-Item -LiteralPath $dir -Recurse -Force
             Record "PRUNED $name $size"
           }
