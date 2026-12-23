@@ -1,0 +1,42 @@
+name: DZ storage inventory
+on:
+  push:
+    branches: [codex/dz-storage-check]
+    paths: [.github/workflows/dz-storage.yml]
+permissions: {}
+jobs:
+  inventory:
+    runs-on: [self-hosted, Windows, X64, ue59]
+    timeout-minutes: 15
+    steps:
+      - name: Measure project outputs without modifying files
+        shell: powershell
+        run: |
+          # Report aggregate sizes only for project outputs. Skip linked directories.
+          $ErrorActionPreference='Stop'
+          $free=[math]::Floor((Get-PSDrive D).Free/1GB)
+          Write-Host "D free GiB $free"
+          foreach ($root in 'D:\DZBuilds','D:\DZTemp') {
+            if (!(Test-Path -LiteralPath $root)) {continue}
+            if ((Get-Item -LiteralPath $root).Attributes -band 1024) {continue}
+            foreach ($folder in Get-ChildItem -LiteralPath $root -Directory) {
+              if ($folder.Name -notmatch '^(Editor|Duel115|Demo[0-9]+|run-[0-9-]+)$') {continue}
+              $queue=New-Object System.Collections.Queue
+              $queue.Enqueue($folder)
+              $bytes=0L
+              $games=0
+              while ($queue.Count) {
+                $next=$queue.Dequeue()
+                if ($next.Attributes -band 1024) {continue}
+                foreach ($entry in Get-ChildItem -LiteralPath $next.FullName -Force) {
+                  if ($entry.Attributes -band 1024) {continue}
+                  if ($entry.PSIsContainer) {$queue.Enqueue($entry)}
+                  else {
+                    $bytes+=$entry.Length
+                    if ($entry.Name -eq 'SurvivalStarter.exe') {$games++}
+                  }
+                }
+              }
+              Write-Host "$($folder.Name) MiB $([math]::Round($bytes/1MB)) executables $games"
+            }
+          }
