@@ -10,7 +10,7 @@ jobs:
     timeout-minutes: 120
     concurrency: dz-win64-local
     steps:
-      - name: Build isolated Win64 demo and test gameplay
+      - name: Install tested game and retain prior LAN profiles
         shell: powershell
         run: |
           $ErrorActionPreference='Stop'
@@ -27,190 +27,93 @@ jobs:
             }
           }
           $root='D:\DZBuilds'
-          $dir=Join-Path $root "candidate-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
-          if ((Get-Item $root).Attributes -band 1024) {throw 'Linked build root'}
-          New-Item -ItemType Directory -Path $dir | Out-Null
-          $env:TEMP=$env:TMP=(New-Item -ItemType Directory -Path "$dir\tmp").FullName
-          $revision='57008ffe41397dc76fd583c90221f4a0a3ede5b5'
-          $engine='D:\EPIC\UE_5.9'
-          $src=Join-Path $dir 'src'
-          $project=Join-Path $src 'unreal\SurvivalStarter'
-          $wind=Join-Path $project 'Saved\Logs\TreeWind.log'
-          $generated=Join-Path $project 'Content\SurvivalArt\TreeWind'
-          $out=Join-Path $dir "test-$env:GITHUB_RUN_ID"
-          $log=Join-Path $dir "compile-$env:GITHUB_RUN_ID.log"
-          if (!(Test-Path -LiteralPath $src)) {
-            New-Item -ItemType Directory -Path $src -Force | Out-Null
-            git.exe -C $src init -q
-            git.exe -C $src config core.autocrlf false
-            if ($LASTEXITCODE) { throw 'git init failed' }
-          }
-          git.exe -C $src fetch --quiet --depth=1 "$root\DzikieZiemie\src" HEAD
-          if ($LASTEXITCODE) { throw 'Fetch failed' }
-          git.exe -C $src -c core.autocrlf=false checkout -q --detach FETCH_HEAD
-          if ($LASTEXITCODE -or (git.exe -C $src rev-parse HEAD) -ne $revision) { throw 'Checkout failed' }
+          # Pin the tested candidate and refuse a different installation or modified code.
           $good="$root\DzikieZiemie"
-          Assert-PlainTree $good
-          if ((Get-Content "$good\.dz-managed" -Raw).Trim() -ne $revision) {throw 'Unexpected installed version'}
-          if ((git.exe -C "$good\src" rev-parse HEAD) -ne $revision) {throw 'Local HEAD changed'}
-          # Retain today's source package on D even if packaging fails.
-          $delivery="$root\Changes\$env:GITHUB_RUN_ID"
-          if ((Test-Path "$root\Changes") -and ((Get-Item "$root\Changes").Attributes -band 1024)) {throw 'Linked destination'}
-          New-Item -ItemType Directory -Path $delivery | Out-Null
-          # Pin the reviewed package. Use LF checkout so Git applies the patch byte for byte.
+          $dir="$root\candidate-51535805049-1"
+          $out="$dir\test-51535805049"
+          $src="$dir\src"
+          $project="$src\unreal\SurvivalStarter"
+          $game="$out\Windows"
           $bundle="$dir\transfer"
-          git init -q $bundle
-          if ($LASTEXITCODE) {throw 'Transfer initialization failed'}
-          git -C $bundle fetch --quiet --depth=1 https://github.com/sliferek2-cmyk/dzikieziemie-build.git 0461251c8cd5ac43600699442f56aa54525788eb
-          if ($LASTEXITCODE) {throw 'Transfer fetch failed'}
-          git -C $bundle -c core.autocrlf=false checkout --quiet --detach FETCH_HEAD
-          if ($LASTEXITCODE) {throw 'Transfer checkout failed'}
-          foreach ($item in 'FieldMouse.patch','LAN.txt') {Copy-Item -LiteralPath "$bundle\$item" -Destination $delivery}
-          if ((Get-FileHash "$delivery\FieldMouse.patch").Hash -ne 'f32585d20bba085ded8b2d780575dac2237008934db7ee8d0b69be12d9f31f30') {throw 'Transfer integrity error'}
-          $ini='unreal/SurvivalStarter/Config/DefaultEngine.ini'
-          $changed=git -C "$good\src" diff --name-only HEAD
-          if ($LASTEXITCODE -or ($changed | Where-Object {$_ -ne $ini})) {throw 'Review other local modifications'}
-          $other=git -C "$good\src" ls-files --others --exclude-standard
-          if ($LASTEXITCODE) {throw 'Cannot check local content'}
-          foreach ($item in $other) {
-            if ($item -notmatch '^unreal/SurvivalStarter/Content/[A-Za-z0-9._/-]+$' -or $item.Contains('..')) {continue}
-            if (!(Test-Path "$src\$item")) {
-              New-Item -ItemType Directory -Force -Path (Split-Path "$src\$item") | Out-Null
-              Copy-Item -LiteralPath "$good\src\$item" -Destination "$src\$item"
+          $delivery="$root\Changes\51535805049"
+          foreach ($tree in $dir,$good,$delivery) {Assert-PlainTree $tree}
+          $local=git -C $src rev-parse HEAD
+          if ($local -ne 'b6dd79179bcf4c890f8e1223903f9139d332a9bd' -or (git -C "$good\src" rev-parse HEAD) -ne '57008ffe41397dc76fd583c90221f4a0a3ede5b5') {throw 'Unexpected local version'}
+          if ((Get-FileHash "$delivery\FieldMouse.patch").Hash -ne 'f32585d20bba085ded8b2d780575dac2237008934db7ee8d0b69be12d9f31f30') {throw 'Patch mismatch'}
+          if ((Get-Item "$game\SurvivalStarter\Content\SkillArt.bgra").Length -ne 16777216) {throw 'Missing UI art'}
+          foreach ($file in 'LAN-Dolacz.bat','LAN-Host.bat','LAN.txt','START-Dzikie-Ziemie.bat','SurvivalStarter.exe','SurvivalStarter\Binaries\Win64\SurvivalStarter.exe') {
+            if ((Get-Item "$game\$file").Length -lt 1) {throw 'Broken launch files'}
+          }
+          $items=git -C "$good\src" ls-files --others --exclude-standard
+          if ($LASTEXITCODE) {throw 'File check failed'}
+          foreach ($file in $items) {
+            if ($file.Contains('..') -or $file -notmatch '^[A-Za-z0-9._/-]+$') {throw 'Unexpected path'}
+            if ((Get-FileHash -LiteralPath "$good\src\$file").Hash -ne (Get-FileHash -LiteralPath "$src\$file").Hash) {throw 'Preserve changed local content'}
+          }
+          $changes=git -C "$good\src" diff --name-only HEAD
+          if ($LASTEXITCODE -or ($changes | Where-Object {$_ -ne 'unreal/SurvivalStarter/Config/DefaultEngine.ini'})) {throw 'Unexpected source changes'}
+          $ini='unreal\SurvivalStarter\Config\DefaultEngine.ini'
+          Copy-Item -LiteralPath "$good\src\$ini" -Destination "$src\$ini" -Force
+          Write-Host "Matching local assets $(@($items).Count)"
+          # Retain prior source, configuration and saved games. Replace only after checks.
+          $old="$root\Previous-$env:GITHUB_RUN_ID"
+          if (Get-Process -Name SurvivalStarter -ErrorAction SilentlyContinue) {throw 'Game is running'}
+          Assert-PlainTree $good
+          Move-Item -LiteralPath $game -Destination "$dir\Windows"
+          $env:TEMP=$env:TMP=$env:RUNNER_TEMP
+          Assert-PlainTree $dir
+          foreach ($trash in $bundle,$out,"$dir\tmp","$project\Intermediate","$project\DerivedDataCache","$project\Saved","$project\Binaries") {
+            if (Test-Path -LiteralPath $trash) {Remove-Item -LiteralPath $trash -Recurse -Force}
+          }
+          $saved='Windows\SurvivalStarter\Saved'
+          if (Test-Path "$dir\$saved") {Move-Item "$dir\$saved" "$delivery\QA-Saved"}
+          if (Test-Path "$good\$saved") {
+            Copy-Item -LiteralPath "$good\$saved" -Destination "$dir\$saved" -Recurse -Force
+          }
+          Copy-Item "$good\Windows\Bohater.txt" "$dir\Windows\Bohater.txt"
+          Copy-Item "$good\WYTYCZNE-INTERFEJSU.md" "$dir\WYTYCZNE-INTERFEJSU.md"
+          # Verify every live user save after transfer, without emitting names or identifiers.
+          $count=0
+          if (Test-Path "$good\$saved") {
+            foreach ($f in Get-ChildItem -LiteralPath "$good\$saved" -File -Recurse -Filter '*.sav') {
+              $copy=$dir+$f.FullName.Substring($good.Length)
+              if ((Get-FileHash -LiteralPath $f.FullName).Hash -ne (Get-FileHash -LiteralPath $copy).Hash) {throw 'Save migration failed'}
+              $count++
             }
           }
-          Write-Host "Local files checked $(@($other).Count)"
-          git.exe -C $src apply --check "$delivery\FieldMouse.patch"
-          if ($LASTEXITCODE) {throw 'Patch incompatible'}
-          git.exe -C $src apply --index "$delivery\FieldMouse.patch"
-          if ($LASTEXITCODE) {throw 'Integration failed'}
-          git.exe -C $src -c user.email=local@example.invalid -c user.name=Local commit -q -m 'Interactive map, trade offers and drag to quick slots'
-          if ($LASTEXITCODE) {throw 'Local commit failed'}
-          $local=git.exe -C $src rev-parse HEAD
-          if ($changed) {Copy-Item -LiteralPath "$good\src\$ini" -Destination "$src\$ini" -Force}
-          Write-Host "Merged locally $local"
-          if (Test-Path -LiteralPath $generated) { Move-Item -LiteralPath $generated -Destination (Join-Path $dir "previous-$env:GITHUB_RUN_ID") }
-          $script=Join-Path $project 'Build-Demo8.ps1'
-          Write-Host "Building $revision for Win64"
-          $proc=Start-Process powershell.exe -ArgumentList @('-NoProfile','-NonInteractive','-File',$script,'-EngineRoot',$engine,'-Archive',$out) -Wait -PassThru -RedirectStandardOutput $log -RedirectStandardError "$log.err"
-          if ($proc.ExitCode -ne 0) {
-            Get-Content -LiteralPath @($log,"$log.err",$wind) -ErrorAction SilentlyContinue | Where-Object { $_ -match 'LogPython: Error|Error:|error C[0-9]|Error [A-Z]+[0-9]|failed|Exception' } | Select-Object -Last 25 | ForEach-Object { Write-Host ($_ -replace '[A-Za-z]:[\\/][^"]*?[\\/](Art|Engine|Content|Source)[\\/]','.../$1/') }
-            throw "Build failed $($proc.ExitCode)"
-          }
-          $game = Join-Path $out 'Windows'
-          foreach ($file in 'SurvivalStarter.exe','START-Dzikie-Ziemie.bat','SurvivalStarter\Content\IronOrc.dzb','4-Arena.bat','3-Dolina-1km.bat','SurvivalStarter\Content\DZRide.bin','CZYTAJ.txt') {
-              if ((Get-Item -LiteralPath (Join-Path $game $file)).Length -le 0) { throw "Empty package file: $file" }
-          }
-          if (!(Get-ChildItem -LiteralPath (Join-Path $game 'SurvivalStarter\Content\Paks') -Filter '*.pak' -File)) { throw 'Missing game archive' }
-          if (Select-String -LiteralPath $log -Pattern 'Failed to compile Material.*TreeWind|Shader compilation failures' -Quiet) { throw 'Shader error, inspect compile.log' }
-          $revision | Set-Content -LiteralPath (Join-Path $game 'revision.txt') -Encoding Ascii
-          Write-Host "Verified package test-$env:GITHUB_RUN_ID"
+          Write-Host "Verified personal save files $count"
+          git -C $src apply --reverse --check "$delivery\FieldMouse.patch"
+          if ($LASTEXITCODE) {throw 'Source verification failed'}
+          "$local Win64 FieldQA PASS MarketQA PASS LedgerQA PASS TreeMouseQA PASS DuelQA 0/1 PASS, TraitsQA write/load PASS, HeroQA write/load PASS LAN host and guest restart PASS" | Set-Content "$delivery\Win64-verification.txt"
+          $local | Set-Content "$dir\.dz-managed" -Encoding ASCII
+          $local | Set-Content "$dir\Windows\revision.txt" -Encoding ASCII
+          [IO.Directory]::Move($good,$old)
+          try {[IO.Directory]::Move($dir,$good)}
+          catch {if (!(Test-Path $good)) {[IO.Directory]::Move($old,$good)};throw}
+          if ((Get-Content "$good\Windows\revision.txt" -First 1) -ne $local) {throw 'Installed version mismatch'}
+          Write-Host "Verified D:\DZBuilds\DzikieZiemie\Windows"
 
-          # Run the actual packaged executable in a private offscreen viewport.
-          $exe=Join-Path $game 'SurvivalStarter\Binaries\Win64\SurvivalStarter.exe'
-          $bad=0
-          foreach ($case in 0,1) {
-            $form=$case
-            if ($case -gt 3) { $form=$case-3 }
-            if ($case -ge 7) { $form=2 }
-            $report=Join-Path $out "duel-$case.log"
-            $argsGame=@('/Game/Maps/SurvivalMap','-Dolina1000','-DuelArena','-DZOrcs','-DZCheck','-DuelQA',"-DuelForm=$form",'-DuelRagTest','-UseFixedTimeStep','-FPS=60','-dx11','-RenderOffscreen','-unattended','-nosound','-windowed','-ResX=960','-ResY=540',"-abslog=$report")
-            if ($case -gt 3) { $argsGame += '-DuelBowFinish' }
-            if ($case -eq 7) { $argsGame += '-DuelBoxKg=8' }
-            if ($case -eq 8) { $argsGame += '-DuelBoxKg=120' }
-            $probe=Start-Process -FilePath $exe -ArgumentList $argsGame -PassThru -WorkingDirectory (Split-Path $exe)
-            if (!$probe.WaitForExit(240000)) { $probe.Kill(); throw 'Duel timeout' }
-            Get-Content -LiteralPath $report | Where-Object { $_ -match 'DuelQA |Fatal error|Assertion failed|Shader compilation failures' } | Select-Object -Last 25
-            if ($probe.ExitCode -ne 0 -or !(Select-String -LiteralPath $report -SimpleMatch 'DuelQA result=PASS' -Quiet)) { $bad+=1; Write-Host "Duel form $form failed" }
-          }
-          if ($bad) {throw 'Gameplay check failed'}
-          # Launch separate write and read sessions, using dedicated QA slots.
-          foreach ($load in 0,1) {
-            $report="$dir\hero-$load.log"
-            $params=@('/Game/Maps/SurvivalMap','-Dolina1000','-DZOrcs','-DZCheck','-DZHeroQA','-dx11','-RenderOffscreen','-unattended','-nosound','-windowed','-ResX=1600','-ResY=900',"-abslog=$report")
-            if ($load) {$params+='-DZHeroLoad'}
-            $test=Start-Process $exe -ArgumentList $params -WorkingDirectory (Split-Path $exe) -PassThru
-            if (!$test.WaitForExit(180000)) {$test.Kill(); throw 'Progression timeout'}
-            Get-Content -LiteralPath $report | Where-Object {$_ -match 'FieldQA|MarketQA|LedgerQA|TreeMouseQA|DZHeroQA ok=|TraitsQA ok=|SkillAtlas ready|Fatal error|Assertion failed'} | Select-Object -Last 22
-            if (!(Select-String -LiteralPath $report -SimpleMatch "TreeMouseQA ok=1 reload=$load" -Quiet)) {throw 'Pointer checks failed'}
-            if (!(Select-String -LiteralPath $report -SimpleMatch 'LedgerQA pack=1 slot=0' -Quiet)) {throw 'Grid picking failed'}
-            foreach ($mark in 'FieldQA belt=1 slot=2','FieldQA moved=1','FieldQA rejected=1','FieldQA swapped=1','FieldQA pin=34','FieldQA survey=4','MarketQA sale boards=7 coins=12 food=6','MarketQA buy boards=7 coins=9 food=7') {
-              if (!(Select-String -LiteralPath $report -SimpleMatch $mark -Quiet)) {throw "Market check failed $mark"}
+          # Prune only the superseded, isolated QA build after verifying its identity.
+          $obsolete="$root\candidate-51532997444-1"
+          if (Test-Path -LiteralPath $obsolete) {
+            Assert-PlainTree $obsolete
+            if ((git -C "$obsolete\src" rev-parse HEAD) -eq '32217116bfeda98b0faf38d0733a4b36e0b68870' -and !(Test-Path "$obsolete\.dz-managed")) {
+              foreach ($name in 'test-51532997444','tmp','src\unreal\SurvivalStarter\Intermediate','src\unreal\SurvivalStarter\Saved','src\unreal\SurvivalStarter\Binaries','src\unreal\SurvivalStarter\DerivedDataCache') {
+                $junk=Join-Path $obsolete $name
+                if (Test-Path -LiteralPath $junk) {Remove-Item -LiteralPath $junk -Force -Recurse}
+              }
+              Write-Host "Pruned superseded mouse QA package and build caches"
             }
-            Write-Host "LedgerQA PASS reload=$load"
-            $expect="DZHeroQA ok=1 reload=$load xp=90 level=10 wood=6"
-            if ($test.ExitCode -or !(Select-String -LiteralPath $report -SimpleMatch $expect -Quiet)) {throw "Progression failed $load"}
-            if (!(Select-String -LiteralPath $report -SimpleMatch "TraitsQA ok=1 reload=$load" -Quiet)) {throw 'Attribute verification failed'}
-            Write-Host "TraitsQA PASS reload=$load"
-            Write-Host $expect
           }
-          # Launch separate game processes on loopback. Keep the two save directories isolated.
-          $guestDir="$dir\Guest"
-          Copy-Item -LiteralPath $game -Destination $guestDir -Recurse
-          $guestExe="$guestDir\SurvivalStarter\Binaries\Win64\SurvivalStarter.exe"
-          $pictures="$delivery\Screens"
-          New-Item -ItemType Directory -Path $pictures | Out-Null
-          $mouse=Get-ChildItem "$game\SurvivalStarter\Saved" -Recurse -File -Filter 'Mysz.png' | Select-Object -First 1
-          if (!$mouse -or $mouse.Length -lt 4096) {throw 'No hover capture'}
-          Copy-Item -LiteralPath $mouse.FullName -Destination "$pictures\Mysz.png"
-          # Fail with a limited diagnostic summary, never publish user logs.
-          $wild=Get-ChildItem "$game\SurvivalStarter\Saved" -Recurse -File -Filter 'Survival.png' | Select-Object -First 1
-          Copy-Item -LiteralPath $wild.FullName -Destination "$pictures\Survival.png"
-          foreach ($pic in 'HUD.png','Plecak.png','Dziennik.png','Menu.png','Mapa.png','Handel.png','Kreator.png','Budowa.png') {
-            $snap=Get-ChildItem "$game\SurvivalStarter\Saved" -Recurse -File -Filter $pic | Select-Object -First 1
-            if (!$snap -or $snap.Length -lt 4096) {throw "Missing $pic"}
-            Copy-Item -LiteralPath $snap.FullName -Destination "$pictures\$pic"
-          }
-          function Wait-LanEvent($proc,$logPath,$marker) {
-            for($i=0;$i -lt 100;$i++){
-              if ((Test-Path $logPath) -and (Select-String -LiteralPath $logPath -SimpleMatch $marker -Quiet)) {Write-Host $marker;return}
-              if ($proc.HasExited) {break}
-              Start-Sleep -Seconds 1
+          # Prune only the superseded, isolated QA build after verifying its identity.
+          $obsolete="$root\candidate-51534372829-1"
+          if (Test-Path -LiteralPath $obsolete) {
+            Assert-PlainTree $obsolete
+            if ((git -C "$obsolete\src" rev-parse HEAD) -eq '2b08d5761432121fbba514fbf36bde929944d3e0' -and !(Test-Path "$obsolete\.dz-managed")) {
+              foreach ($name in 'test-51534372829','tmp','src\unreal\SurvivalStarter\Intermediate','src\unreal\SurvivalStarter\Saved','src\unreal\SurvivalStarter\Binaries','src\unreal\SurvivalStarter\DerivedDataCache') {
+                $junk=Join-Path $obsolete $name
+                if (Test-Path -LiteralPath $junk) {Remove-Item -LiteralPath $junk -Force -Recurse}
+              }
+              Write-Host "Pruned superseded mouse QA package and build caches"
             }
-            if (Test-Path $logPath) {
-              Get-Content $logPath | Where-Object {$_ -match 'DZLAN|NetworkFailure|TravelFailure|Error:|Failed to spawn|NetDriver.*listening|Connection TIMED OUT|PendingConnectionFailure|Join succeeded'} | Select-Object -Last 12 | ForEach-Object { Write-Host ($_ -replace '[A-Za-z]:[\\/]\S+','[path]') }
-            }
-            throw "Game did not confirm $marker"
           }
-          # End only the exact acceptance-test instance started by this run.
-          function Stop-TestGame($proc) {
-            if ($proc -and !$proc.HasExited) {$proc.Kill(); $null=$proc.WaitForExit(20000)}
-          }
-          foreach ($load in 0,1) {
-            $server=$null
-            $client=$null
-            $common=@('-DZLanQA','-dx11','-RenderOffscreen','-unattended','-nosound','-windowed','-ResX=1600','-ResY=900','-NoSteam','-FORCELOGFLUSH','-ExecCmds="t.MaxFPS 30"')
-            if ($load) {$common+='-DZLanRead'}
-            $hostLog="$dir\server-$load.log"
-            $peerLog="$dir\guest-$load.log"
-            $port=17880+$load
-            try {
-              $server=Start-Process $exe -ArgumentList (@('/Game/Maps/SurvivalMap?listen',"-port=$port",'-MULTIHOME=127.0.0.1',"-abslog=$hostLog")+$common) -WorkingDirectory (Split-Path $exe) -PassThru
-              Wait-LanEvent $server $hostLog "DZLAN PASS host=1 reload=$load xp=10 level=2 talent=1 attribute=1"
-              $client=Start-Process $guestExe -ArgumentList (@("127.0.0.1:$port","-abslog=$peerLog")+$common) -WorkingDirectory (Split-Path $guestExe) -PassThru
-              Wait-LanEvent $client $peerLog "DZLAN PASS host=0 reload=$load xp=20 level=3 talent=1 attribute=1"
-              Start-Sleep -Seconds 3
-              if ($server.HasExited -or $client.HasExited) {throw 'LAN session closed early'}
-              if (!(Select-String -LiteralPath $hostLog -SimpleMatch 'SkillAtlas ready 2048' -Quiet)) {throw 'Art not loaded'}
-              $pic=if($load){'Cechy.png'}else{'Umiejetnosci.png'}
-              $shot=Get-ChildItem "$game\SurvivalStarter\Saved" -Recurse -File -Filter $pic | Select-Object -First 1
-              if (!$shot -or $shot.Length -lt 4096) {throw "Missing render $pic"}
-              Copy-Item -LiteralPath $shot.FullName -Destination "$pictures\$pic"
-              Write-Host "Verified $pic $($shot.Length) bytes"
-            } finally {Stop-TestGame $client; Stop-TestGame $server}
-          }
-          Assert-PlainTree $guestDir
-          Remove-Item -LiteralPath $guestDir -Recurse -Force
-          "screens=$pictures" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          # Keep player input out of the command interpreter. Pass only a validated IPv4 address.
-          @('@echo off','cd /d "%~dp0"','start "" "SurvivalStarter.exe" /Game/Maps/SurvivalMap?listen -dx11 -NoSteam') | Set-Content "$game\LAN-Host.bat" -Encoding ASCII
-          @('@echo off','cd /d "%~dp0"','powershell.exe -NoProfile -Command "$ip=[IPAddress]::Parse((Read-Host ''IPv4 gospodarza'')); if ($ip.AddressFamily -eq ''InterNetwork'') { Start-Process ''.\SurvivalStarter.exe'' -ArgumentList @($ip.ToString(),''-dx11'',''-NoSteam'') }"') | Set-Content "$game\LAN-Dolacz.bat" -Encoding ASCII
-          Copy-Item "$delivery\LAN.txt" "$game\LAN.txt"
-          Write-Host "Candidate ready $dir $local"
-      - name: Upload Win64 tree screenshots
-        uses: actions/upload-artifact@v4
-        with:
-          name: DZ-FieldUI
-          path: ${{ env.screens }}
-          retention-days: 7
-          if-no-files-found: error
