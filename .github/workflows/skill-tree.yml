@@ -61,12 +61,12 @@ jobs:
           $bundle="$dir\transfer"
           git init -q $bundle
           if ($LASTEXITCODE) {throw 'Transfer initialization failed'}
-          git -C $bundle fetch --quiet --depth=1 https://github.com/sliferek2-cmyk/dzikieziemie-build.git 946862f4dc51f518014a76d8a4e0b7d80e747e78
+          git -C $bundle fetch --quiet --depth=1 https://github.com/sliferek2-cmyk/dzikieziemie-build.git 5197a904d5df24728e17207742f9d61edb9ad89f
           if ($LASTEXITCODE) {throw 'Transfer fetch failed'}
           git -C $bundle -c core.autocrlf=false checkout --quiet --detach FETCH_HEAD
           if ($LASTEXITCODE) {throw 'Transfer checkout failed'}
           foreach ($item in 'FieldMouse.patch','LAN.txt') {Copy-Item -LiteralPath "$bundle\$item" -Destination $delivery}
-          if ((Get-FileHash "$delivery\FieldMouse.patch").Hash -ne 'ee266f2f4ec7836c810d937347a4626689b77a164188dbbaf8485bc841525a9e') {throw 'Transfer integrity error'}
+          if ((Get-FileHash "$delivery\FieldMouse.patch").Hash -ne '3dc7c434c34372d5ce2332d7d06a83599423eff62bdc154c18e606468608a2fe') {throw 'Transfer integrity error'}
           $ini='unreal/SurvivalStarter/Config/DefaultEngine.ini'
           $changed=git -C "$good\src" diff --name-only HEAD
           if ($LASTEXITCODE -or ($changed | Where-Object {$_ -ne $ini})) {throw 'Review other local modifications'}
@@ -134,7 +134,7 @@ jobs:
             Get-Content -LiteralPath $report | Where-Object {$_ -match 'FieldQA|MarketQA|LedgerQA|TreeMouseQA|DZHeroQA ok=|TraitsQA ok=|SkillAtlas ready|Fatal error|Assertion failed'} | Select-Object -Last 22
             if (!(Select-String -LiteralPath $report -SimpleMatch "TreeMouseQA ok=1 reload=$load" -Quiet)) {throw 'Pointer checks failed'}
             if (!(Select-String -LiteralPath $report -SimpleMatch 'LedgerQA pack=1 slot=0' -Quiet)) {throw 'Grid picking failed'}
-            foreach ($mark in 'FieldQA belt=1 slot=2','FieldQA moved=1','FieldQA rejected=1','FieldQA pin=34','FieldQA survey=4','MarketQA sale boards=7 coins=12 food=6','MarketQA buy boards=7 coins=9 food=7') {
+            foreach ($mark in 'FieldQA belt=1 slot=2','FieldQA moved=1','FieldQA rejected=1','FieldQA swapped=1','FieldQA pin=34','FieldQA survey=4','MarketQA sale boards=7 coins=12 food=6','MarketQA buy boards=7 coins=9 food=7') {
               if (!(Select-String -LiteralPath $report -SimpleMatch $mark -Quiet)) {throw "Market check failed $mark"}
             }
             Write-Host "LedgerQA PASS reload=$load"
