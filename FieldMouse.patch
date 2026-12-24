@@ -423,7 +423,7 @@ index 09897e4..f5224b1 100644
 +}
  }
 diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalHUD.cpp b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalHUD.cpp
-index 5929d28..119acca 100644
+index 5929d28..c24a27a 100644
 --- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalHUD.cpp
 +++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalHUD.cpp
 @@ -86,6 +86,9 @@ void ASurvivalHUD::DrawMarket(const ASurvivalCharacter& Hero)
@@ -494,7 +494,30 @@ index 5929d28..119acca 100644
      DrawVital(TEXT("Zdrowie"), Data.Health, 25.f, FLinearColor(0.98f, 0.27f, 0.18f));
      DrawVital(TEXT("Sytość"), Data.Hunger, 53.f, FLinearColor(0.85f, 0.56f, 0.12f));
      DrawVital(TEXT("Nawodnienie"), Data.Thirst, 81.f, FLinearColor(0.10f, 0.47f, 0.87f));
-@@ -644,6 +659,12 @@ void ASurvivalHUD::DrawQuickBar(const ASurvivalCharacter& Character)
+@@ -445,19 +460,20 @@ void ASurvivalHUD::DrawHUD()
+                 DrawValley(*Character);
+                 if(Character->Atlas) return;
+             }
+-            DrawQuickBar(*Character);
+             DrawStory(*Character);
+             DrawTracker(*Character);
+             DrawDuel(*Character);
+ 
+             const auto* Pack=Character->Inventory.Get();
+-            const float Bottom=Canvas->SizeY-112.f;
++            const float BeltScale=FMath::Min(1.2f,FMath::Min(Canvas->SizeX/950.f,Canvas->SizeY/860.f));
++            const float Bottom=Canvas->SizeY-(Character->BeltPointer?170.f:104.f)*BeltScale;
+             const float Width=FMath::Min(620.f,Canvas->SizeX-32.f);
+             LedgerBox(FLinearColor(.025f,.017f,.012f,.85f),16,Bottom-52,Width,50);
+             const FString Hint=Character->IsBuildMode()?Character->GetBuildHint():
+                 FString::Printf(TEXT("%s   |   9 Narzędzie   0 Ręce   B Buduj   Tab Plecak   F Użyj   |   %.1f / 30 kg"),*Character->GetToolName(),Pack->GetWeight()/1000.f);
+             LedgerText(Hint,FLinearColor(.98f,.87f,.68f),24,Bottom-49,nullptr,.94f);
+             if(Pack->NoticeFresh()) LedgerText(Pack->GetNotice(),FLinearColor(.94f,.77f,.39f),24,Bottom-27,nullptr,.95f);
++            DrawQuickBar(*Character);
+             const FString Prompt=Character->GetHarvestPrompt();
+             if(!Prompt.IsEmpty()) {
+                 float TW=0,TH=0;
+@@ -644,6 +660,12 @@ void ASurvivalHUD::DrawQuickBar(const ASurvivalCharacter& Character)
      const float S=FMath::Min(1.2f,FMath::Min(Canvas->SizeX/950.f,Canvas->SizeY/860.f));
      const float X=Canvas->SizeX*.5f,Y=Canvas->SizeY-54*S;
      const int32 Active=Character.ActiveGearSlot();
@@ -507,7 +530,7 @@ index 5929d28..119acca 100644
      DrawRect(FLinearColor(.006f,.013f,.016f,.93f),X-436*S,Y-39*S,872*S,77*S);
      for(int Side:{-1,1}){
          DrawLine(X-436*S,Y+Side*39*S,X+436*S,Y+Side*39*S,DzTree::Gold,S);
-@@ -658,7 +679,13 @@ void ASurvivalHUD::DrawQuickBar(const ASurvivalCharacter& Character)
+@@ -658,7 +680,13 @@ void ASurvivalHUD::DrawQuickBar(const ASurvivalCharacter& Character)
          const auto Type=Pack?static_cast<ESurvivalItem>(Stack.Type):Character.Inventory->GetWorn(Gear);
          const bool Chosen=Pack?(Active<0 && Character.GetSelectedSlot()==Key-1):Gear==Active;
          const float A=X+DzFieldUI::SlotCenter(Key)*S;
@@ -522,7 +545,7 @@ index 5929d28..119acca 100644
          if(Chosen)Stamp(28,A,Y-6*S,108*S,DzTree::Gold);
          Stamp(Chosen?27:24,A,Y-6*S,61*S,DzTree::Bone);
          if(auto* Tex=GetItemIcon(int(Type))){
-@@ -672,6 +699,28 @@ void ASurvivalHUD::DrawQuickBar(const ASurvivalCharacter& Character)
+@@ -672,6 +700,29 @@ void ASurvivalHUD::DrawQuickBar(const ASurvivalCharacter& Character)
              B.Text(Name,0,17,14,Chosen?DzTree::Gold:DzTree::Bone,0,1,96);
          }else LedgerText(Name,Tint,A-35*S,Y+17*S,nullptr,.8f*S);
          if(Chosen)Stamp(23,A,Y-38*S,26*S,DzTree::Gold);
@@ -543,7 +566,8 @@ index 5929d28..119acca 100644
 +        if(!Hover)Hint=TEXT("Upuść na pasek   •   PPM anuluje");
 +    }
 +    if(!Hint.IsEmpty() && LoadSkillAtlas()){
-+        const float CX=FMath::Clamp(MX,234*S,Canvas->SizeX-234*S);
++        // Keep the pack notice and tooltip on separate rows even at 720p.
++        const float CX=Character.IsInventoryOpen()?Canvas->SizeX*.5f:FMath::Clamp(MX,234*S,Canvas->SizeX-234*S);
 +        DzTree::CanvasBrush B{*this,SkillAtlas.Get(),SkillWidths,CX,Y-106*S,S};
 +        B.Bar(-230,0,460,43,DzTree::Shadow);
 +        B.Bar(-230,0,460,2,DzTree::Gold);
@@ -551,22 +575,22 @@ index 5929d28..119acca 100644
      }
  }
  
-@@ -711,12 +760,12 @@ bool ASurvivalHUD::IsPreviewAt(float X,float Y) const
+@@ -711,12 +762,12 @@ bool ASurvivalHUD::IsPreviewAt(float X,float Y) const
  void ASurvivalHUD::DrawInventory(const ASurvivalCharacter& Character)
  {
      const float W=FMath::Min(1200.f,Canvas->SizeX*.96f);
 -    const float H=FMath::Min(650.f,Canvas->SizeY*.91f);
-+    const float H=FMath::Min(650.f,Canvas->SizeY*.81f);
++    const float H=FMath::Min(650.f,Canvas->SizeY*.78f);
      if(W<560.f || H<360.f) {
          LedgerText(TEXT("Enlarge viewport to open backpack"),FLinearColor::White,20,180);
          return;
      }
 -    const float X=(Canvas->SizeX-W)*.5f,Y=(Canvas->SizeY-H)*.5f;
-+    const float X=(Canvas->SizeX-W)*.5f,Y=FMath::Min((Canvas->SizeY-H)*.5f,Canvas->SizeY-H-110.f*FMath::Min(1.2f,Canvas->SizeY/860.f));
++    const float X=(Canvas->SizeX-W)*.5f,Y=FMath::Min((Canvas->SizeY-H)*.5f,Canvas->SizeY-H-143.f*FMath::Min(1.2f,Canvas->SizeY/860.f));
      const float Pad=14.f,Gap=10.f,LeftW=(W-2*Pad-2*Gap)*.40f,MiddleW=(W-2*Pad-2*Gap)*.24f;
      const float RightW=W-2*Pad-2*Gap-LeftW-MiddleW;
      const float Left=X+Pad,Mid=Left+LeftW+Gap,Right=Mid+MiddleW+Gap;
-@@ -760,7 +809,7 @@ void ASurvivalHUD::DrawInventory(const ASurvivalCharacter& Character)
+@@ -760,7 +811,7 @@ void ASurvivalHUD::DrawInventory(const ASurvivalCharacter& Character)
              (Eating?TEXT("Pełny żołądek"):TEXT("Brak pragnienia"));
      }
      LedgerText(ActionText+TEXT("     M  Przenieś     N  Podziel"),FLinearColor::White,Left,Footer+21.f,nullptr,.96f*Scale);
@@ -575,6 +599,46 @@ index 5929d28..119acca 100644
  
      LedgerText(TEXT("Postać"),DzTree::Gold,Mid+36,Y+10.f,nullptr,1.38f*Scale);
      PreviewX=Mid; PreviewY=Y+43.f; PreviewW=MiddleW; PreviewH=FMath::Min(H*.31f,MiddleW*1.25f);
+@@ -792,7 +843,7 @@ void ASurvivalHUD::DrawInventory(const ASurvivalCharacter& Character)
+     CraftX=Right; CraftY=Y+69.f; CraftW=RightW; CraftH=(H-146.f)/SurvivalEquipment::RecipesPerPage;
+     DrawRecipes(Character,Scale);
+     LedgerText(TEXT("LPM  Wytwórz    Shift + LPM  Do 5    Ctrl + LPM  Przypnij"),FLinearColor(.99f,.83f,.55f),Right,Y+H-66,nullptr,.88f*Scale);
+-    LedgerText(Inv->GetNotice(),FLinearColor(.95f,.78f,.38f),Left,Y+H-34.f,nullptr,.95f*Scale);
++    if(Character.DragFrom<0 && !OverCell(0,Canvas->SizeY-115,Canvas->SizeX,115))LedgerText(Inv->GetNotice(),FLinearColor(.95f,.78f,.38f),Left,Y+H-34.f,nullptr,.95f*Scale);
+ }
+ 
+ /** Match the exact button rectangle used by the inventory renderer. */
+diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalInventoryComponent.cpp b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalInventoryComponent.cpp
+index 0ae6b75..72365e1 100644
+--- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalInventoryComponent.cpp
++++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalInventoryComponent.cpp
+@@ -55,7 +55,7 @@ bool USurvivalInventoryComponent::RemoveItem(int32 Slot,int32 Count) { return Mo
+ bool USurvivalInventoryComponent::MoveItem(int32 From,int32 To)
+ {
+     const bool Done=Model.Move(From,To);
+-    SetNotice(Done?TEXT("Stack moved / merged"):TEXT("Cannot move stack"));
++    SetNotice(Done?TEXT("Przeniesiono przedmioty"):TEXT("Nie można przenieść stosu"));
+     return Done;
+ }
+ 
+@@ -177,7 +177,7 @@ bool USurvivalInventoryComponent::Equip(int32 Slot)
+ {
+     const auto Stack=Model.Get(Slot);
+     const bool Done=Outfit.Equip(Model,Slot);
+-    SetNotice(Done?FString::Printf(TEXT("Equipped %s"),*ItemName(static_cast<ESurvivalItem>(Stack.Type))):TEXT("Cannot equip this item"));
++    SetNotice(Done?FString::Printf(TEXT("Założono %s"),*ItemName(static_cast<ESurvivalItem>(Stack.Type))):TEXT("Cannot equip this item"));
+     if(Done) ReportProgress(Story.Equipped(Stack.Type));
+     return Done;
+ }
+@@ -187,7 +187,7 @@ bool USurvivalInventoryComponent::EquipTo(int32 Slot,int32 Target)
+ {
+     const auto Stack=Model.Get(Slot);
+     const bool Done=Outfit.EquipTo(Model,Slot,static_cast<SurvivalEquipment::Slot>(Target));
+-    SetNotice(Done?FString::Printf(TEXT("Equipped %s"),*ItemName(static_cast<ESurvivalItem>(Stack.Type))):TEXT("Cannot equip in this slot"));
++    SetNotice(Done?FString::Printf(TEXT("Założono %s"),*ItemName(static_cast<ESurvivalItem>(Stack.Type))):TEXT("Przedmiot nie pasuje do tego miejsca"));
+     if(Done) ReportProgress(Story.Equipped(Stack.Type));
+     return Done;
+ }
 diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalValleyBattle.cpp b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalValleyBattle.cpp
 index e05dc70..e09433e 100644
 --- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalValleyBattle.cpp
@@ -598,7 +662,7 @@ index e05dc70..e09433e 100644
      const auto* PC=Cast<APlayerController>(Controller);
      return PC && PC->WasInputKeyJustPressed(Key);
 diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalValleyMap.cpp b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalValleyMap.cpp
-index e77aab5..a0ea039 100644
+index e77aab5..eafaa95 100644
 --- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalValleyMap.cpp
 +++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalValleyMap.cpp
 @@ -48,6 +48,14 @@ void ASurvivalHUD::DrawValley(const ASurvivalCharacter& Hero)
@@ -636,13 +700,13 @@ index e77aab5..a0ea039 100644
              Symbol(Kind(F,A),A*D+26,B*D+26);
          }
      }
-@@ -111,13 +125,26 @@ void ASurvivalHUD::DrawValley(const ASurvivalCharacter& Hero)
+@@ -111,13 +125,28 @@ void ASurvivalHUD::DrawValley(const ASurvivalCharacter& Hero)
      Label(Sector,550,112,2.1f,Gold);
      Label(FString::Printf(TEXT("N  %+.0f m     E  %+.0f m"),Here.X/100.,Here.Y/100.),550,154,1,Paper);
      Label(TEXT("GŁÓWNE ZASOBY"),550,206,.96f,Gold);
 -    for(int K=0;K<4;++K){Symbol(K,557,244+K*30);Label(Names[K],580,236+K*30,1,Paper);}
 +    for(int K=0;K<4;++K){
-+        if(Hover==100+K || Hero.Survey==K+2)Box(542,229+K*30,270,29,DzTree::Wire);
++        if(Hover==100+K || Hero.Survey==K+2)Box(542,229+K*30,270,29,FLinearColor(.028f,.105f,.091f));
 +        Symbol(K,557,244+K*30);
 +        Label(Names[K],580,236+K*30,1,Hover==100+K?Gold:Paper);
 +    }
@@ -658,8 +722,10 @@ index e77aab5..a0ea039 100644
 +        Label(FString::Printf(TEXT("Do środka sektora   %.0f m"),Delta.Size2D()/100.),550,436,1,Paper);
 +        Label(Hover==Pin?TEXT("LPM   Usuń cel"):TEXT("LPM   Wyznacz cel"),550,462,1,DzTree::Patina);
 +    }else{
-+        Label(Hover>=100 && Hover<=103?TEXT("LPM   Śledź zasób lub wyłącz trop"):TEXT("LPM   Wskaż sektor lub zasób"),550,410,.94f,Paper);
-+        Label(Hover==105?TEXT("Kliknij, aby zmienić trop"):TEXT("U   Zbierz w promieniu 2,5 m"),550,436,.94f,Paper);
++        const TCHAR* Help[]={TEXT("Sosny   •   Ścinaj toporem"),TEXT("Skały   •   Wydobywaj kilofem"),
++            TEXT("Żelazo   •   Wydobywaj kilofem"),TEXT("Miedź   •   Wydobywaj kilofem")};
++        Label(Hover>=100 && Hover<=103?Help[Hover-100]:TEXT("LPM   Wskaż sektor lub zasób"),550,410,.94f,Paper);
++        Label(Hover>=100 && Hover<=103?TEXT("LPM   Śledź zasób lub wyłącz trop"):Hover==105?TEXT("Kliknij, aby zmienić trop"):TEXT("U   Zbierz w promieniu 2,5 m"),550,436,.94f,Paper);
 +        Label(Pin<0?FString(TEXT("Kliknij pole, aby dodać cel")):FString::Printf(TEXT("Cel   %c%d    •    Kliknij ponownie, by usunąć"),'A'+Pin%10,Pin/10+1),550,462,.86f,Gold);
 +    }
 +    Box(544,493,281,30,Hover==105?DzTree::Wire:DzTree::Shadow);
