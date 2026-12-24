@@ -1,8 +1,8 @@
 diff --git a/tests/FieldUI.cpp b/tests/FieldUI.cpp
-index e71f534..46e7332 100644
+index e71f534..9d3c5bd 100644
 --- a/tests/FieldUI.cpp
 +++ b/tests/FieldUI.cpp
-@@ -31,5 +31,32 @@ static void Market(){
+@@ -31,5 +31,35 @@ static void Market(){
      assert(!Offer(T,B,Action::Sell) && !Offer(T,B,Action::Buy));
      for(int I=0;I<int(Action::Count);I++)assert(UsesGoods(I)==(I<2 || I==5));
  }
@@ -29,6 +29,9 @@ index e71f534..46e7332 100644
 +    M.X=420;M.Y=298;assert(M.Market()==0);
 +    M.X=1110;assert(M.Market()==1);
 +    M.X=1240;M.Y=670;assert(M.Market()==2);
++    M.X=622;M.Y=844;assert(M.Belt()==3);
++    M.X=731;assert(M.Belt()==4);
++    M.X=1087;assert(M.Belt()==7);
 +    M.X=800;M.Y=844;assert(!M.Belt() && M.Market()==-1);
 +    M.W=0;assert(M.Map()==-1 && !M.Belt());
 +    assert(Accept(1,{Item::Wood,1}) && !Accept(6,{Item::Wood,1}));
@@ -38,7 +41,7 @@ index e71f534..46e7332 100644
 +/** Run all test groups. */
 +int main(){Geometry();Market();Pointer();puts("PASS: projection, shortcut layout, offer preview and rollback");}
 diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.cpp b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.cpp
-index 1be9e29..91d637b 100644
+index 1be9e29..32d041c 100644
 --- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.cpp
 +++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.cpp
 @@ -1,5 +1,6 @@
@@ -254,7 +257,7 @@ index 1be9e29..91d637b 100644
      if(Frame==54)FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/TEXT("HUD.png"),false,false);
      if(Frame==57)ToggleInventory();
      if(Frame==69){
-@@ -2377,6 +2482,48 @@ void ASurvivalCharacter::CheckHeroProgress()
+@@ -2377,6 +2482,53 @@ void ASurvivalCharacter::CheckHeroProgress()
      if(Frame>=125)CheckMarketUI(Frame);
  }
  
@@ -271,25 +274,30 @@ index 1be9e29..91d637b 100644
 +        Event(EKeys::LeftMouseButton,true);
 +        Event(EKeys::LeftMouseButton,false);
 +    };
-+    if(Frame==51){TestPointer=FVector2D(869,844);Event(EKeys::LeftAlt,true);}
-+    if(Frame==53)Click(869,844);
++    if(Frame==51){TestPointer=FVector2D(622,844);Event(EKeys::LeftAlt,true);}
++    if(Frame==53)Click(622,844);
 +    if(Frame==55){
 +        UE_LOG(LogTemp,Display,TEXT("FieldQA belt=%d slot=%d"),int(BeltPointer),SelectedSlot);
 +        Event(EKeys::LeftAlt,false);
 +    }
 +    if(Frame==59 || Frame==63){TestPointer=FVector2D(265,Frame==59?430:260);Event(EKeys::LeftMouseButton,true);}
-+    if(Frame==61){TestPointer=FVector2D(869,844);Event(EKeys::LeftMouseButton,false);}
++    if(Frame==61){TestPointer=FVector2D(731,844);Event(EKeys::LeftMouseButton,false);}
 +    if(Frame==62){
-+        UE_LOG(LogTemp,Display,TEXT("FieldQA moved=%d"),int(Inventory->GetSlot(4).Count==0 && Inventory->GetSlot(3).Count>0));
++        UE_LOG(LogTemp,Display,TEXT("FieldQA moved=%d"),int(Inventory->GetSlot(4).Count==0 && Inventory->GetSlot(3).Count==DragCount && int(Inventory->GetSlot(3).Type)==DragType && DragCount>0));
 +    }
 +
 +    if(Frame==65){TestPointer=FVector2D(1087,844);Event(EKeys::LeftMouseButton,false);}
 +    if(Frame==67){
-+        UE_LOG(LogTemp,Display,TEXT("FieldQA rejected=%d"),int(Inventory->GetSlot(0).Count>0 && DragFrom<0));
++        UE_LOG(LogTemp,Display,TEXT("FieldQA rejected=%d"),int(Inventory->GetSlot(0).Count==DragCount && int(Inventory->GetSlot(0).Type)==DragType && DragFrom<0));
 +        TestPointer=FVector2D(265,260);Event(EKeys::LeftMouseButton,true);
 +    }
-+    if(Frame==68)TestPointer=FVector2D(731,844);
++    if(Frame==68)TestPointer=FVector2D(622,844);
 +    if(Frame==70)Event(EKeys::LeftMouseButton,false);
++    if(Frame==71){
++        const bool Swapped=Inventory->GetSlot(0).Type==SurvivalInventory::Item::Wood &&
++            Inventory->GetSlot(2).Type==SurvivalInventory::Item::Food;
++        UE_LOG(LogTemp,Display,TEXT("FieldQA swapped=%d"),int(Swapped));
++    }
 +    if(Frame==91)Click(610,345);
 +    if(Frame==93)TestPointer=FVector2D(728,402);
 +    if(Frame==94)UE_LOG(LogTemp,Display,TEXT("FieldQA pin=%d"),MapPin);
@@ -303,7 +311,7 @@ index 1be9e29..91d637b 100644
  /** Run only after the isolated QA checkpoint. Never write these fixtures to disk. */
  void ASurvivalCharacter::CheckMarketUI(int32 Frame)
  {
-@@ -2389,25 +2536,27 @@ void ASurvivalCharacter::CheckMarketUI(int32 Frame)
+@@ -2389,25 +2541,27 @@ void ASurvivalCharacter::CheckMarketUI(int32 Frame)
              if(Built){Built->SetPiece(Kind,0);Built->MarkPaid();}
          }
          ToggleTown();
