@@ -40,10 +40,27 @@ index 0000000..e71f534
 +/** Run both test groups. */
 +int main(){Geometry();Market();puts("PASS: projection, shortcut layout, offer preview and rollback");}
 diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.cpp b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.cpp
-index c85e918..6ef0e6e 100644
+index c85e918..1be9e29 100644
 --- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.cpp
 +++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.cpp
-@@ -1653,7 +1653,7 @@ void ASurvivalCharacter::DemoTick(float Dt)
+@@ -626,6 +626,7 @@ void ASurvivalCharacter::ToggleJournal()
+     if(HeroSheetOpen) ToggleHeroSheet();
+     if(bBuildMode) ToggleBuild();
+     if(bInventoryOpen) ToggleInventory();
++    Atlas=false;bTownPanel=false;
+     bJournalOpen=!bJournalOpen;
+ }
+ 
+@@ -654,7 +655,7 @@ void ASurvivalCharacter::ToggleInventory()
+     if(bClimbing || bStartingStyle || MenuVisible) return;
+     if(StyleRow>=0) {Appearance=PreviousStyle;StyleRow=-1;bPortrait=false;}
+     bInventoryOpen=!bInventoryOpen;
+-    if(bInventoryOpen) {HeldNode.Reset();FreeBuildCursor=false;Removing=false;bBuildMode=false;bJournalOpen=false;}
++    if(bInventoryOpen) {Atlas=false;bTownPanel=false;HeldNode.Reset();FreeBuildCursor=false;Removing=false;bBuildMode=false;bJournalOpen=false;}
+     bSprintHeld=false;
+     StopJumping();
+     if(bInventoryOpen) {GetCharacterMovement()->StopMovementImmediately(); RefreshPreview();}
+@@ -1653,7 +1654,7 @@ void ASurvivalCharacter::DemoTick(float Dt)
  {
      auto* PC=Cast<APlayerController>(GetController());
      if(!PC) return;
@@ -52,7 +69,7 @@ index c85e918..6ef0e6e 100644
      const auto Key=[&](FKey K){return Free && PC->WasInputKeyJustPressed(K);};
      if(Key(EKeys::O)) for(TActorIterator<ASurvivalClimateDirector> It(GetWorld());It;++It){
          It->DemoWeather=(It->DemoWeather+1)%5;
-@@ -2366,8 +2366,55 @@ void ASurvivalCharacter::CheckHeroProgress()
+@@ -2366,8 +2367,55 @@ void ASurvivalCharacter::CheckHeroProgress()
      if(Frame==80)ToggleJournal();
      if(Frame==82)MenuVisible=true; // Inspect the menu without suspending the QA clock.
      if(Frame==86)FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/TEXT("Menu.png"),false,false);
@@ -125,7 +142,7 @@ index 509ee9f..41f254a 100644
      /** Toggle between practice and the four permanent attribute branches. */
      void ToggleAttributes();
 diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalClimateDirector.cpp b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalClimateDirector.cpp
-index 668f396..bcc6b4d 100644
+index 668f396..3eaf2a4 100644
 --- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalClimateDirector.cpp
 +++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalClimateDirector.cpp
 @@ -1,4 +1,5 @@
@@ -150,7 +167,7 @@ index 668f396..bcc6b4d 100644
 +        T.Boards?TEXT("Pełny skarbiec"):TEXT("Brak desek");
 +    const TCHAR* Buy=Block?Block:DzFieldUI::Offer(T,Sites,DzWorld::Action::Buy)?TEXT("Dostępne"):
 +        T.Coins<3?TEXT("Za mało monet"):TEXT("Pełny magazyn");
-+    TownStatus=FString::Printf(TEXT("%d monet     •     %d desek     •     %d racji\n%s\n%s\n")
++    TownStatus=FString::Printf(TEXT("Monety  %d     •     Deski  %d     •     Racje  %d\n%s\n%s\n")
 +        TEXT("Magazyny  %d     •     %.2f / 240 kg     •     Woda  %d     •     Drewno  %d     •     Gałęzie  %d\n")
 +        TEXT("Kolejka warsztatu  %d     •     Gotowanie  %d     •     Jaja  %d     •     Kury  %d\n")
 +        TEXT("Uprawa  %d     •     Wzrost  %d s     •     Woda  %d s     •     Osadnicy  %d     •     Szkolenie  %d s     •     Praca  %d"),
@@ -194,7 +211,7 @@ index 0000000..09897e4
 +}
 +}
 diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalHUD.cpp b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalHUD.cpp
-index a1e8af3..6fb7722 100644
+index a1e8af3..5929d28 100644
 --- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalHUD.cpp
 +++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalHUD.cpp
 @@ -1,4 +1,5 @@
@@ -203,7 +220,7 @@ index a1e8af3..6fb7722 100644
  #include "SurvivalTreeView.h"
  #include "SurvivalBrood.h"
  #include "Engine/World.h"
-@@ -20,6 +21,101 @@
+@@ -20,6 +21,103 @@
  #include "Engine/Engine.h"
  #include "GameFramework/PlayerController.h"
  
@@ -284,7 +301,9 @@ index a1e8af3..6fb7722 100644
 +        B.Bar(A,131,491,155,Tone);
 +        B.Bar(A+1,132,489,153,Chosen?FLinearColor(.052f,.071f,.058f):DzTree::Shadow);
 +        B.Icon(Chosen?27:24,A+72,209,108,DzTree::Bone);
-+        B.Icon(I?0:1,A+72,209,103,DzTree::Gold);
++        if(auto* Image=GetItemIcon(int(I?ESurvivalItem::Food:ESurvivalItem::Wood)))
++            DrawTexture(Image,X+(A+40)*S,Y+177*S,64*S,64*S,0,0,1,1,FLinearColor::White);
++        else B.Icon(I?0:1,A+72,209,103,DzTree::Gold);
 +        B.Text(I?TEXT("Kup rację żywności"):TEXT("Sprzedaj deskę"),A+141,149,27,DzTree::Bone,1);
 +        B.Text(I?TEXT("−3 monety    /    +1 racja"):TEXT("−1 deska    /    +2 monety"),A+141,193,20,DzTree::Gold);
 +        const FString Status=Rows.IsValidIndex(I+1)?Rows[I+1]:FString(TEXT("Oczekiwanie"));
@@ -305,7 +324,16 @@ index a1e8af3..6fb7722 100644
  /** Render one engraved gauge, including a non-colour low-value warning. */
  void ASurvivalHUD::DrawVital(const FString& Label,float Value,float Y,const FLinearColor& Color)
  {
-@@ -128,23 +224,13 @@ void ASurvivalHUD::DrawHUD()
+@@ -43,7 +141,7 @@ void ASurvivalHUD::DrawHUD()
+     const auto* OwnerPC=GetOwningPlayerController();
+     const auto* Hero=OwnerPC?Cast<ASurvivalCharacter>(OwnerPC->GetPawn()):nullptr;
+     if(Canvas && Hero && Hero->SheetVisible()){DrawHeroSheet(*Hero);return;}
+-    if(Canvas && Hero && Hero->Inventory && !Hero->MenuVisible && !Hero->bInventoryOpen &&
++    if(Canvas && Hero && Hero->Inventory && !Hero->MenuVisible && !Hero->Atlas && !Hero->bTownPanel && !Hero->bInventoryOpen &&
+         GetWorld()->GetTimeSeconds()<Hero->Inventory->TrainingUntil)
+         LedgerText(Hero->Inventory->TrainingMessage,FLinearColor(.94f,.7f,.32f),24.f,Canvas->SizeY*.38f,nullptr,1.15f);
+     if(Canvas && Hero && !Hero->GearHistory.IsEmpty() && !Hero->MenuVisible &&
+@@ -128,23 +226,13 @@ void ASurvivalHUD::DrawHUD()
      if(Character->AvatarRow()>=0) {DrawStyle(*Character);LedgerText(TEXT("Esc   Menu i wyjście"),FLinearColor::White,16,12);return;}
      if(Character->Inventory && Character->IsInventoryOpen()){DrawInventory(*Character);return;}
  
@@ -332,7 +360,24 @@ index a1e8af3..6fb7722 100644
      DrawVital(TEXT("Zdrowie"), Data.Health, 25.f, FLinearColor(0.98f, 0.27f, 0.18f));
      DrawVital(TEXT("Sytość"), Data.Hunger, 53.f, FLinearColor(0.85f, 0.56f, 0.12f));
      DrawVital(TEXT("Nawodnienie"), Data.Thirst, 81.f, FLinearColor(0.10f, 0.47f, 0.87f));
-@@ -358,7 +444,7 @@ void ASurvivalHUD::DrawHUD()
+@@ -155,9 +243,14 @@ void ASurvivalHUD::DrawHUD()
+         const FSurvivalClimateView Climate = It->GetClimate();
+         const int32 Hour = FMath::FloorToInt(Climate.Hour);
+         const int32 Minute = FMath::FloorToInt((Climate.Hour - Hour) * 60.f);
++        // Localize display strings only. Gameplay depends on the original weather IDs.
++        const TCHAR* SeasonName=Climate.Season==FName(TEXT("winter"))?TEXT("Zima"):
++            Climate.Season==FName(TEXT("spring"))?TEXT("Wiosna"):Climate.Season==FName(TEXT("autumn"))?TEXT("Jesień"):TEXT("Lato");
++        const TCHAR* WeatherName=Climate.Weather==FName(TEXT("rain"))?TEXT("Deszcz"):
++            Climate.Weather==FName(TEXT("snow"))?TEXT("Śnieg"):Climate.Weather==FName(TEXT("cloud"))?TEXT("Chmury"):
++            Climate.Weather==FName(TEXT("wind"))?TEXT("Wiatr"):Climate.Weather==FName(TEXT("heat"))?TEXT("Upał"):TEXT("Słońce");
+         LedgerText(FString::Printf(TEXT("Rok %d | Dzień %d/40 | %02d:%02d | %s | %s"),
+-            Climate.Year, Climate.DayOfYear, Hour, Minute, *Climate.Season.ToString(),
+-            *Climate.Weather.ToString()), FLinearColor(0.78f, 0.87f, 0.92f), 24.f, 145.f);
++            Climate.Year, Climate.DayOfYear, Hour, Minute, SeasonName,WeatherName), FLinearColor(0.78f, 0.87f, 0.92f), 24.f, 145.f);
+         break;
+     }
+     }
+@@ -358,7 +451,7 @@ void ASurvivalHUD::DrawHUD()
              DrawDuel(*Character);
  
              const auto* Pack=Character->Inventory.Get();
@@ -341,7 +386,7 @@ index a1e8af3..6fb7722 100644
              const float Width=FMath::Min(620.f,Canvas->SizeX-32.f);
              LedgerBox(FLinearColor(.025f,.017f,.012f,.85f),16,Bottom-52,Width,50);
              const FString Hint=Character->IsBuildMode()?Character->GetBuildHint():
-@@ -548,26 +634,37 @@ void ASurvivalHUD::DrawSlot(const ASurvivalCharacter& Character,int32 Index,floa
+@@ -548,26 +641,37 @@ void ASurvivalHUD::DrawSlot(const ASurvivalCharacter& Character,int32 Index,floa
  /** Render four backpack slots and four equipped items in keyboard order. */
  void ASurvivalHUD::DrawQuickBar(const ASurvivalCharacter& Character)
  {
@@ -398,7 +443,31 @@ index a1e8af3..6fb7722 100644
      }
  }
  
-@@ -876,55 +973,6 @@ void ASurvivalHUD::DrawDuel(const ASurvivalCharacter& Hero)
+@@ -782,6 +886,11 @@ void ASurvivalHUD::DrawStyle(const ASurvivalCharacter& Character)
+     if(auto* Image=Character.GetPreviewTexture())
+         DrawTexture(Image,PreviewX,PreviewY,PreviewW,PreviewH,0,0,1,1,FLinearColor::White);
+     StyleX=X+460*S;StyleY=Y+60*S;StyleW=424*S;StyleH=525.f*S/float(SurvivalAvatar::Count);
++    static const TCHAR* const FieldNames[]={TEXT("Sylwetka"),TEXT("Wzrost"),TEXT("Budowa ciała"),TEXT("Barki"),
++        TEXT("Talia"),TEXT("Szczęka"),TEXT("Szerokość twarzy"),TEXT("Nos"),TEXT("Skóra"),TEXT("Oczy"),
++        TEXT("Włosy"),TEXT("Kolor włosów"),TEXT("Broda"),TEXT("Tunika"),TEXT("Skóra odzieży"),
++        TEXT("Nogi / tułów"),TEXT("Klatka piersiowa"),TEXT("Biust"),TEXT("Kości policzkowe"),TEXT("Uda"),TEXT("Łydki")};
++    static_assert(UE_ARRAY_COUNT(FieldNames)==SurvivalAvatar::Count,"Missing appearance field");
+     const auto& A=Character.AvatarStyle();
+     for(int32 I=0;I<SurvivalAvatar::Count;++I) {
+         const float Top=StyleY+I*StyleH;
+@@ -795,9 +904,9 @@ void ASurvivalHUD::DrawStyle(const ASurvivalCharacter& Character)
+             const TCHAR* Cuts[]={TEXT("Brak"),TEXT("Krótkie"),TEXT("Kok"),TEXT("Długie")};
+             Choice=Cuts[N];
+         }
+-        LedgerBox(OverCell(StyleX,Top,StyleW,StyleH)?FLinearColor(.052f,.201f,.148f):Character.AvatarRow()==I?FLinearColor(.3f,.18f,.066f):FLinearColor(.075f,.058f,.044f),StyleX,Top,StyleW,StyleH-2*S);
++        DrawRect(OverCell(StyleX,Top,StyleW,StyleH)?FLinearColor(.052f,.201f,.148f):Character.AvatarRow()==I?FLinearColor(.3f,.18f,.066f):FLinearColor(.022f,.041f,.043f,.84f),StyleX,Top,StyleW,StyleH-2*S);
+         LedgerText(TEXT("<"),Gold,StyleX+10*S,Top+4*S,nullptr,1.12f*S);
+-        LedgerText(UTF8_TO_TCHAR(SurvivalAvatar::Labels[I]),FLinearColor::White,StyleX+40*S,Top+4*S,nullptr,1.08f*S);
++        LedgerText(FieldNames[I],FLinearColor::White,StyleX+40*S,Top+4*S,nullptr,1.08f*S);
+         LedgerText(Choice,Gold,StyleX+275*S,Top+4*S,nullptr,1.08f*S);
+         LedgerText(TEXT(">"),Gold,StyleX+399*S,Top+4*S,nullptr,1.12f*S);
+     }
+@@ -876,55 +985,6 @@ void ASurvivalHUD::DrawDuel(const ASurvivalCharacter& Hero)
      }
  }
  
@@ -468,7 +537,7 @@ index 1e6c964..ebe0541 100644
      void DrawStory(const ASurvivalCharacter& Character);
      /** Draws the backpack overlay and permanent quick bar. */
 diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalTown.cpp b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalTown.cpp
-index 00a8b85..a33b0be 100644
+index 00a8b85..6f82580 100644
 --- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalTown.cpp
 +++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalTown.cpp
 @@ -1,4 +1,6 @@
@@ -478,7 +547,7 @@ index 00a8b85..a33b0be 100644
  #include "SurvivalInventoryComponent.h"
  #include "SurvivalVitalsComponent.h"
  #include "SurvivalClimateDirector.h"
-@@ -6,14 +8,22 @@
+@@ -6,17 +8,25 @@
  #include "Engine/World.h"
  
  /** Keep the overlay separate from backpack and appearance controls. */
@@ -494,15 +563,20 @@ index 00a8b85..a33b0be 100644
 +}
  /** Cycle the list without accepting an untrusted action index. */
  void ASurvivalCharacter::NextTown(){
-     if(bTownPanel && !bInventoryOpen) TownAction=(TownAction+1)%static_cast<int>(DzWorld::Action::Count);
+-    if(bTownPanel && !bInventoryOpen) TownAction=(TownAction+1)%static_cast<int>(DzWorld::Action::Count);
++    if(bTownPanel && !MenuVisible && !HeroSheetOpen && !bInventoryOpen) TownAction=(TownAction+1)%static_cast<int>(DzWorld::Action::Count);
  }
  /** Select the next material or crop. */
  void ASurvivalCharacter::NextGoods(){
 -    if(bTownPanel && !bInventoryOpen) TownGoods=TownGoods%(TownAction==static_cast<int>(DzWorld::Action::Sow)?3:34)+1;
-+    if(bTownPanel && !bInventoryOpen && DzFieldUI::UsesGoods(TownAction)) TownGoods=TownGoods%(TownAction==static_cast<int>(DzWorld::Action::Sow)?3:34)+1;
++    if(bTownPanel && !MenuVisible && !HeroSheetOpen && !bInventoryOpen && DzFieldUI::UsesGoods(TownAction)) TownGoods=TownGoods%(TownAction==static_cast<int>(DzWorld::Action::Sow)?3:34)+1;
  }
  /** Send the intent only, without client prices or resulting quantities. */
- void ASurvivalCharacter::UseTown(){if(bTownPanel && !bInventoryOpen) ServerTown(TownAction,TownAction==static_cast<int>(DzWorld::Action::Sow)?(TownGoods-1)%3+1:TownGoods);}
+-void ASurvivalCharacter::UseTown(){if(bTownPanel && !bInventoryOpen) ServerTown(TownAction,TownAction==static_cast<int>(DzWorld::Action::Sow)?(TownGoods-1)%3+1:TownGoods);}
++void ASurvivalCharacter::UseTown(){if(bTownPanel && !MenuVisible && !HeroSheetOpen && !bInventoryOpen) ServerTown(TownAction,TownAction==static_cast<int>(DzWorld::Action::Sow)?(TownGoods-1)%3+1:TownGoods);}
+ /** Rate limit and use server stock. Transfers use the server backpack. */
+ void ASurvivalCharacter::ServerTown_Implementation(int32 CommandId,int32 GoodsId)
+ {
 @@ -30,7 +40,10 @@ void ASurvivalCharacter::ServerTown_Implementation(int32 CommandId,int32 GoodsId
          const auto Before=Inventory->Story.GetStage();
          const bool Ok=It->Settlement.ApplyForStory(static_cast<DzWorld::Action>(CommandId),GoodsId,Inventory->Model,It->Stations(),Inventory->Story);
@@ -548,7 +622,7 @@ index 00a8b85..a33b0be 100644
 +    return Name;
  }
 diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalValleyMap.cpp b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalValleyMap.cpp
-index 407aca3..83944a0 100644
+index 407aca3..e77aab5 100644
 --- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalValleyMap.cpp
 +++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalValleyMap.cpp
 @@ -1,4 +1,6 @@
@@ -567,7 +641,7 @@ index 407aca3..83944a0 100644
      const TCHAR* Targets[]={TEXT("Szukaj zasobów"),TEXT("Zapasy"),TEXT("Drzewo"),TEXT("Kamień"),TEXT("Żelazo"),TEXT("Miedź")};
      FVector Focus=FVector::ZeroVector;
      double Best=-1.;
-@@ -47,22 +49,25 @@ void ASurvivalHUD::DrawValley(const ASurvivalCharacter& Hero)
+@@ -47,37 +49,45 @@ void ASurvivalHUD::DrawValley(const ASurvivalCharacter& Hero)
          Guide+=FString::Printf(TEXT("   %.0f m   %s"),FMath::Sqrt(Best)/100.,Side);
      } else if(Hero.Survey) Guide+=TEXT("   brak");
      if(!Hero.Atlas){
@@ -601,8 +675,10 @@ index 407aca3..83944a0 100644
 +        else Box(A-3,B-3,6,6,C);
      };
      for(int A=0;A<10;++A){
-         Label(FString::Chr('A'+A),22+A*D,-19,1,Paper);
-@@ -70,14 +75,19 @@ void ASurvivalHUD::DrawValley(const ASurvivalCharacter& Hero)
+-        Label(FString::Chr('A'+A),22+A*D,-19,1,Paper);
+-        Label(FString::FromInt(A+1),-20,20+A*D,.94f,Paper);
++        Label(FString::Chr('A'+A),22+A*D,-19,1,A==J?Gold:Paper);
++        Label(FString::FromInt(A+1),-20,20+A*D,.94f,A==9-I?Gold:Paper);
          for(int B=0;B<10;++B){
              const int F=9-B;
              const float H=FMath::Clamp(float(Height(Hub(F),Hub(A))/1500.),0.f,1.f);
@@ -626,7 +702,7 @@ index 407aca3..83944a0 100644
      };
      for(TActorIterator<ASurvivalBuildActor> It(GetWorld());It;++It)
          if(It->IsPlayerBuilt()) Dot(It->GetActorLocation()-Land->ValleyOrigin,6,FLinearColor(.32f,.92f,.95f));
-@@ -90,9 +100,10 @@ void ASurvivalHUD::DrawValley(const ASurvivalCharacter& Hero)
+@@ -90,10 +100,13 @@ void ASurvivalHUD::DrawValley(const ASurvivalCharacter& Hero)
              Dot(Focus+FVector(FMath::Cos(A),FMath::Sin(A),0)*2350.,2,Gold);
          }
      }
@@ -637,13 +713,17 @@ index 407aca3..83944a0 100644
 +    Label(TEXT("Mapa doliny"),550,4,1.55f,Paper);
 +    Label(TEXT("DZIKIE ZIEMIE    /    1 km²"),550,39,1,Gold);
      Box(550,72,250,1,Paper);
++    Stamp(27,X+754*S,Y+133*S,82*S,DzTree::Bone);
++    Symbol(Kind(I,J),754,133);
      Label(TEXT("TWÓJ SEKTOR"),550,91,.9f,Paper);
      Label(Sector,550,112,2.1f,Gold);
-@@ -103,7 +114,7 @@ void ASurvivalHUD::DrawValley(const ASurvivalCharacter& Hero)
+     Label(FString::Printf(TEXT("N  %+.0f m     E  %+.0f m"),Here.X/100.,Here.Y/100.),550,154,1,Paper);
+@@ -103,7 +116,8 @@ void ASurvivalHUD::DrawValley(const ASurvivalCharacter& Hero)
      Label(TEXT("Pakunki w środku każdego pola."),550,422,.94f,Paper);
      Label(TEXT("U   Zbierz w promieniu 2,5 m"),550,447,.94f,Paper);
      Label(TEXT("5   Topór      6   Kilof"),550,472,.94f,Paper);
 -    Label(Guide,550,500,.94f,Gold);
++    Box(544,493,281,30,DzTree::Shadow);
 +    Label(Guide,550,500,FMath::Min(.94f,31.f/FMath::Max(1,Guide.Len())),Gold);
      Label(TEXT("Północ u góry     /     1 pole = 100 m"),0,544,1,Paper);
      Label(TEXT("M    Zamknij mapę"),550,544,1.05f,Gold);
