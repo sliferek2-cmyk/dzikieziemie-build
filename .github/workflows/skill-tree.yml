@@ -10,98 +10,10 @@ jobs:
     timeout-minutes: 120
     concurrency: dz-win64-local
     steps:
-      - name: Install tested game and retain prior LAN profiles
+      - name: Identify valley and settlement UI source files
         shell: powershell
         run: |
-          $ErrorActionPreference='Stop'
-          # Refuse to traverse links when pruning generated output.
-          function Assert-PlainTree([string]$Path) {
-            $q=New-Object System.Collections.Queue
-            $q.Enqueue((Get-Item -Force -LiteralPath $Path))
-            while ($q.Count) {
-              $item=$q.Dequeue()
-              if ($item.Attributes -band 1024) {throw 'Linked item in build'}
-              if ($item.PSIsContainer) {
-                foreach ($child in Get-ChildItem -LiteralPath $item.FullName -Force) {$q.Enqueue($child)}
-              }
-            }
-          }
-          $root='D:\DZBuilds'
-          # Pin the tested candidate and refuse a different installation or modified code.
-          $good="$root\DzikieZiemie"
-          $dir="$root\candidate-51526105664-1"
-          $out="$dir\test-51526105664"
-          $src="$dir\src"
-          $project="$src\unreal\SurvivalStarter"
-          $game="$out\Windows"
-          $bundle="$dir\transfer"
-          $delivery="$root\Changes\51526105664"
-          foreach ($tree in $dir,$good,$delivery) {Assert-PlainTree $tree}
-          $local=git -C $src rev-parse HEAD
-          if ($local -ne '8a0e93350a552ba229ede78f62fc8aa2d56d97af' -or (git -C "$good\src" rev-parse HEAD) -ne 'a037fad410d7960ba56fea1f3fa07c77222554c9') {throw 'Unexpected local version'}
-          if ((Get-FileHash "$delivery\Ledger.patch").Hash -ne '7eb6e446f978e78514f7509fd2336f392f15e533fbff30b42a7fbfb771bead23') {throw 'Patch mismatch'}
-          if ((Get-Item "$game\SurvivalStarter\Content\SkillArt.bgra").Length -ne 16777216) {throw 'Missing UI art'}
-          foreach ($file in 'LAN-Dolacz.bat','LAN-Host.bat','LAN.txt','START-Dzikie-Ziemie.bat','SurvivalStarter.exe','SurvivalStarter\Binaries\Win64\SurvivalStarter.exe') {
-            if ((Get-Item "$game\$file").Length -lt 1) {throw 'Broken launch files'}
-          }
-          $items=git -C "$good\src" ls-files --others --exclude-standard
-          if ($LASTEXITCODE) {throw 'File check failed'}
-          foreach ($file in $items) {
-            if ($file.Contains('..') -or $file -notmatch '^[A-Za-z0-9._/-]+$') {throw 'Unexpected path'}
-            if ((Get-FileHash -LiteralPath "$good\src\$file").Hash -ne (Get-FileHash -LiteralPath "$src\$file").Hash) {throw 'Preserve changed local content'}
-          }
-          $changes=git -C "$good\src" diff --name-only HEAD
-          if ($LASTEXITCODE -or ($changes | Where-Object {$_ -ne 'unreal/SurvivalStarter/Config/DefaultEngine.ini'})) {throw 'Unexpected source changes'}
-          $ini='unreal\SurvivalStarter\Config\DefaultEngine.ini'
-          Copy-Item -LiteralPath "$good\src\$ini" -Destination "$src\$ini" -Force
-          Write-Host "Matching local assets $(@($items).Count)"
-          # Retain prior source, configuration and saved games. Replace only after checks.
-          $old="$root\Previous-$env:GITHUB_RUN_ID"
-          if (Get-Process -Name SurvivalStarter -ErrorAction SilentlyContinue) {throw 'Game is running'}
-          Assert-PlainTree $good
-          Move-Item -LiteralPath $game -Destination "$dir\Windows"
-          $env:TEMP=$env:TMP=$env:RUNNER_TEMP
-          Assert-PlainTree $dir
-          foreach ($trash in $bundle,$out,"$dir\tmp","$project\Intermediate","$project\DerivedDataCache","$project\Saved","$project\Binaries") {
-            if (Test-Path -LiteralPath $trash) {Remove-Item -LiteralPath $trash -Recurse -Force}
-          }
-          $saved='Windows\SurvivalStarter\Saved'
-          if (Test-Path "$dir\$saved") {Move-Item "$dir\$saved" "$delivery\QA-Saved"}
-          if (Test-Path "$good\$saved") {
-            Copy-Item -LiteralPath "$good\$saved" -Destination "$dir\$saved" -Recurse -Force
-          }
-          Copy-Item "$good\Windows\Bohater.txt" "$dir\Windows\Bohater.txt"
-          Copy-Item "$good\WYTYCZNE-INTERFEJSU.md" "$dir\WYTYCZNE-INTERFEJSU.md"
-          # Verify every live user save after transfer, without emitting names or identifiers.
-          $count=0
-          if (Test-Path "$good\$saved") {
-            foreach ($f in Get-ChildItem -LiteralPath "$good\$saved" -File -Recurse -Filter '*.sav') {
-              $copy=$dir+$f.FullName.Substring($good.Length)
-              if ((Get-FileHash -LiteralPath $f.FullName).Hash -ne (Get-FileHash -LiteralPath $copy).Hash) {throw 'Save migration failed'}
-              $count++
-            }
-          }
-          Write-Host "Verified personal save files $count"
-          git -C $src apply --reverse --check "$delivery\Ledger.patch"
-          if ($LASTEXITCODE) {throw 'Source verification failed'}
-          "$local Win64 LedgerQA PASS TreeMouseQA PASS DuelQA 0/1 PASS, TraitsQA write/load PASS, HeroQA write/load PASS LAN host and guest restart PASS" | Set-Content "$delivery\Win64-verification.txt"
-          $local | Set-Content "$dir\.dz-managed" -Encoding ASCII
-          $local | Set-Content "$dir\Windows\revision.txt" -Encoding ASCII
-          [IO.Directory]::Move($good,$old)
-          try {[IO.Directory]::Move($dir,$good)}
-          catch {if (!(Test-Path $good)) {[IO.Directory]::Move($old,$good)};throw}
-          if ((Get-Content "$good\Windows\revision.txt" -First 1) -ne $local) {throw 'Installed version mismatch'}
-          Write-Host "Verified D:\DZBuilds\DzikieZiemie\Windows"
-
-          # Prune only the superseded, isolated QA build after verifying its identity.
-          $obsolete="$root\candidate-51524545542-1"
-          if (Test-Path -LiteralPath $obsolete) {
-            Assert-PlainTree $obsolete
-            if ((git -C "$obsolete\src" rev-parse HEAD) -eq '10c96b4eb129b5dc6c36e5693528c9717316fa52' -and !(Test-Path "$obsolete\.dz-managed")) {
-              foreach ($name in 'test-51524545542','tmp','src\unreal\SurvivalStarter\Intermediate','src\unreal\SurvivalStarter\Saved','src\unreal\SurvivalStarter\Binaries','src\unreal\SurvivalStarter\DerivedDataCache') {
-                $junk=Join-Path $obsolete $name
-                if (Test-Path -LiteralPath $junk) {Remove-Item -LiteralPath $junk -Force -Recurse}
-              }
-              Write-Host "Pruned superseded ledger QA package and build caches"
-            }
-          }
+          $src='D:\DZBuilds\DzikieZiemie\src'
+          git -C $src rev-parse HEAD
+          git -C $src grep -l -E '::DrawValley\(|::TownText\(|bTownPanel|::Trade\(' HEAD -- 'unreal/SurvivalStarter/Source/SurvivalStarter/*.cpp'
+          git -C $src ls-tree -r HEAD -- unreal/SurvivalStarter/Source/SurvivalStarter | Select-String 'Valley|Town|Market|Trade|Settlement'
