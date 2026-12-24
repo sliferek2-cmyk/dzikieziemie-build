@@ -1,0 +1,663 @@
+diff --git a/tests/FieldUI.cpp b/tests/FieldUI.cpp
+index e71f534..46e7332 100644
+--- a/tests/FieldUI.cpp
++++ b/tests/FieldUI.cpp
+@@ -31,5 +31,32 @@ static void Market(){
+     assert(!Offer(T,B,Action::Sell) && !Offer(T,B,Action::Buy));
+     for(int I=0;I<int(Action::Count);I++)assert(UsesGoods(I)==(I<2 || I==5));
+ }
+-/** Run both test groups. */
+-int main(){Geometry();Market();puts("PASS: projection, shortcut layout, offer preview and rollback");}
++/** Hit-test at 16:9, 4:3 and ultrawide, including borders and incompatible gear. */
++static void Pointer(){
++    for(float W:{1024.f,1600.f,2560.f}){
++        const float H=W==1024?768.f:900.f;
++        const float S=std::min(W/1050,H/800);
++        for(int I=0;I<100;++I){
++            Mouse M{W/2+(I%10*52+26-400)*S,H/2+(I/10*52+26-280)*S,W,H};
++            assert(M.Map()==I);
++        }
++        const float B=std::min({W/950,H/860,1.2f});
++        for(int K=1;K<=8;K++){
++            Mouse M{W/2+SlotCenter(K)*B,H-54*B,W,H};
++            assert(M.Belt()==K && M.Map()==-1);
++        }
++    }
++    Mouse M{610,345,1600,900};
++    assert(M.Map()==34 && M.Board(1050,800,400,280).In(208,156,52,52));
++    M.X=1030;M.Y=465;assert(M.Map()==102);
++    M.X=420;M.Y=298;assert(M.Market()==0);
++    M.X=1110;assert(M.Market()==1);
++    M.X=1240;M.Y=670;assert(M.Market()==2);
++    M.X=800;M.Y=844;assert(!M.Belt() && M.Market()==-1);
++    M.W=0;assert(M.Map()==-1 && !M.Belt());
++    assert(Accept(1,{Item::Wood,1}) && !Accept(6,{Item::Wood,1}));
++    assert(Accept(5,{Item::StoneAxe,1}) && !Accept(5,{Item::StonePickaxe,1}));
++    assert(!Accept(1,{}) && !Accept(9,{Item::Water,1}));
++}
++/** Run all test groups. */
++int main(){Geometry();Market();Pointer();puts("PASS: projection, shortcut layout, offer preview and rollback");}
+diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.cpp b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.cpp
+index 1be9e29..91d637b 100644
+--- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.cpp
++++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.cpp
+@@ -1,5 +1,6 @@
+ #include "SurvivalCharacter.h"
+ #include "SurvivalTreeChoice.h"
++#include "SurvivalFieldUI.h"
+ #include "SurvivalValleyModel.h"
+ #include "SurvivalPanel.h"
+ #include "SurvivalStationModel.h"
+@@ -215,6 +216,7 @@ void ASurvivalCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputC
+     PlayerInputComponent->BindAction(TEXT("NextBuild"), IE_Pressed, this, &ASurvivalCharacter::NextBuild);
+     PlayerInputComponent->BindAction(TEXT("RotateBuild"), IE_Pressed, this, &ASurvivalCharacter::RotateBuild);
+     PlayerInputComponent->BindAction(TEXT("DemolishBuild"), IE_Pressed, this, &ASurvivalCharacter::DemolishBuild);
++    PlayerInputComponent->BindKey(EKeys::LeftMouseButton,IE_Released,this,&ASurvivalCharacter::FieldRelease);
+     PlayerInputComponent->BindAction(TEXT("InventoryClick"), IE_Pressed, this, &ASurvivalCharacter::InventoryClick).bExecuteWhenPaused=true;
+     PlayerInputComponent->BindAction(TEXT("InventoryUnequipClick"), IE_Pressed, this, &ASurvivalCharacter::InventoryUnequipClick);
+ }
+@@ -226,6 +228,7 @@ void ASurvivalCharacter::Tick(float DeltaSeconds)
+     if(GetNetMode()==NM_Standalone && FParse::Param(FCommandLine::Get(),TEXT("DZGroundMovie"))){GroundMovie();return;}
+     if(GetNetMode()!=NM_Standalone) TickLanHero();
+     SyncOwner(DeltaSeconds);
++    if(IsLocallyControlled())FieldInput();
+     if(HeroSheetOpen && IsLocallyControlled()){
+         if(!SheetVisible())ToggleHeroSheet();
+         else ReadTreePointer(false);
+@@ -654,6 +657,7 @@ void ASurvivalCharacter::ToggleInventory()
+     if(HeroSheetOpen) ToggleHeroSheet();
+     if(bClimbing || bStartingStyle || MenuVisible) return;
+     if(StyleRow>=0) {Appearance=PreviousStyle;StyleRow=-1;bPortrait=false;}
++    DragFrom=-1;
+     bInventoryOpen=!bInventoryOpen;
+     if(bInventoryOpen) {Atlas=false;bTownPanel=false;HeldNode.Reset();FreeBuildCursor=false;Removing=false;bBuildMode=false;bJournalOpen=false;}
+     bSprintHeld=false;
+@@ -749,11 +753,103 @@ void ASurvivalCharacter::MarkOrMove()
+     }
+ }
+ 
++/** The belt uses left Alt in world view. Panels own the pointer automatically. */
++void ASurvivalCharacter::FieldInput()
++{
++    auto* PC=Cast<APlayerController>(Controller);
++    if(!PC)return;
++    BeltPointer=!MenuVisible && !HeroSheetOpen && !bInventoryOpen && !bBuildMode && !bStartingStyle &&
++        !Atlas && !bTownPanel && PC->IsInputKeyDown(EKeys::LeftAlt);
++    const bool Capture=Atlas || bTownPanel || BeltPointer;
++    if(Capture!=FieldCaptured){
++        FieldCaptured=Capture;
++        HeldNode.Reset();
++        BuilderInput();
++    }
++    if(!bInventoryOpen || StyleRow>=0 || MenuVisible || HeroSheetOpen) DragFrom=-1;
++}
++
++/** Keep item selection and combat equipment consistent with the number keys. */
++void ASurvivalCharacter::BeltSelect(int32 Key)
++{
++    if(Key<=0 || Key>8)return;
++    if(Key<=4){EquipHands();SelectSlot(Key-1);return;}
++    if(bInventoryOpen)ToggleInventory();
++    if(Key==5)EquipAxe();
++    if(Key==6)EquipPickaxe();
++    if(Key==7)EquipWeapon();
++    if(Key==8)EquipBackupWeapon();
++}
++
++/** Route one press. Background presses must not attack through a visible overlay. */
++bool ASurvivalCharacter::FieldPress()
++{
++    DragFrom=-1;
++    FieldInput();
++    if(!FieldCaptured && (!bInventoryOpen || StyleRow>=0))return false;
++    auto* PC=Cast<APlayerController>(Controller);
++    float X=0,Y=0;
++    if(!PC || !Inventory || !Vitals || Vitals->GetVitals().Health<=0 || !PointerXY(X,Y))return true;
++    int32 W=0,H=0;
++    PC->GetViewportSize(W,H);
++    const DzFieldUI::Mouse M{X,Y,float(W),float(H)};
++    if(Atlas){
++        const int Pick=M.Map();
++        if(Pick>=0 && Pick<100)MapPin=Pick==MapPin?-1:Pick;
++        else if(Pick>=100 && Pick<=103)Survey=Survey==Pick-98?0:Pick-98;
++        else if(Pick==104)Atlas=false;
++        else if(Pick==105)Survey=(Survey+1)%6;
++        return true;
++    }
++    if(bTownPanel){
++        switch(M.Market()){
++            case 0:TownAction=int(DzWorld::Action::Sell);break;
++            case 1:TownAction=int(DzWorld::Action::Buy);break;
++            case 2:UseTown();break;
++            case 3:NextTown();break;
++            case 4:NextGoods();break;
++            case 5:TownAction=int(DzWorld::Action::Sell);break;
++            case 6:ToggleTown();break;
++            default:break;
++        }
++        return true;
++    }
++    const int Key=M.Belt();
++    if(Key)BeltSelect(Key);
++    return Key!=0 || BeltPointer;
++}
++
++/** Commit one move or equip request, never subtracting a stack during drag. */
++void ASurvivalCharacter::FieldRelease()
++{
++    const int From=DragFrom;
++    DragFrom=-1;
++    if(From<0 || !bInventoryOpen || MenuVisible || StyleRow>=0 || !Inventory || !Vitals || Vitals->GetVitals().Health<=0)return;
++    auto* PC=Cast<APlayerController>(Controller);
++    float X=0,Y=0;
++    if(!PC || !PointerXY(X,Y))return;
++    int32 W=0,H=0;
++    PC->GetViewportSize(W,H);
++    const int Key=DzFieldUI::Mouse{X,Y,float(W),float(H)}.Belt();
++    const auto Item=Inventory->GetSlot(From);
++    if(!Key || int(Item.Type)!=DragType || Item.Count!=DragCount)return;
++    MarkedSlot=-1;
++    if(!DzFieldUI::Accept(Key,Item)){Inventory->SetNotice(TEXT("Ten przedmiot nie pasuje do skrótu."));return;}
++    if(Key<=4){
++        if(From==Key-1)return;
++        if(ForwardIntent(DzWorld::Intent::Move,From,Key-1) || Inventory->MoveItem(From,Key-1))SelectSlot(Key-1);
++        return;
++    }
++    const int Target=int(SurvivalEquipment::QuickGear(Key));
++    if(!ForwardIntent(DzWorld::Intent::Equip,From,Target) && Inventory->EquipTo(From,Target))RefreshPreview();
++}
++
+ /** Selects a visible inventory cell by clicking on the Canvas HUD. */
+ void ASurvivalCharacter::InventoryClick()
+ {
+     if(HeroSheetOpen){if(SheetVisible())ReadTreePointer(true);return;}
+     if(MenuVisible){MenuAction(PanelHit(true));return;}
++    if(FieldPress())return;
+     if(bClimbing)return;
+     if(!bInventoryOpen) {
+         if(bBuildMode) BuildClick();
+@@ -768,7 +864,7 @@ void ASurvivalCharacter::InventoryClick()
+     if(!PC) return;
+     auto* HUD=Cast<ASurvivalHUD>(PC->GetHUD());
+     float X=0.f,Y=0.f;
+-    if(!HUD || !PC->GetMousePosition(X,Y)) return;
++    if(!HUD || !PointerXY(X,Y)) return;
+     if(!Inventory || !Vitals || Vitals->GetVitals().Health<=0.f) return;
+     if(StyleRow>=0) {
+         const int32 Row=HUD->StyleAt(X,Y);
+@@ -803,12 +899,20 @@ void ASurvivalCharacter::InventoryClick()
+         return;
+     }
+     if(HUD->IsPreviewAt(X,Y)) {RotatePreview();return;}
+-    SelectSlot(HUD->InventorySlotAt(X,Y));
++    const int32 Picked=HUD->InventorySlotAt(X,Y);
++    SelectSlot(Picked);
++    if(Picked>=0){
++        const auto Item=Inventory->GetSlot(Picked);
++        if(Item.Count>0){DragFrom=Picked;DragType=int(Item.Type);DragCount=Item.Count;}
++    }
+ }
+ /** Right-click studies an eligible recipe or unequips an occupied equipment slot. */
+ void ASurvivalCharacter::InventoryUnequipClick()
+ {
+     if(HeroSheetOpen){ToggleHeroSheet();return;}
++    if(MenuVisible)return;
++    if(Atlas || bTownPanel){Atlas=false;bTownPanel=false;FieldInput();return;}
++    if(BeltPointer || DragFrom>=0){DragFrom=-1;return;}
+     if(bBuildMode && GetNetMode()==NM_Standalone){if(BuildPointer()) OpenPlans(false); else Removing=!Removing;return;}
+     if(StyleRow>=0) return;
+     if(!bInventoryOpen || !Inventory || !Vitals || Vitals->GetVitals().Health<=0.f) return;
+@@ -816,7 +920,7 @@ void ASurvivalCharacter::InventoryUnequipClick()
+     if(!PC) return;
+     auto* HUD=Cast<ASurvivalHUD>(PC->GetHUD());
+     float X=0.f,Y=0.f;
+-    if(!HUD || !PC->GetMousePosition(X,Y)) return;
++    if(!HUD || !PointerXY(X,Y)) return;
+     const int32 Target=HUD->EquipmentSlotAt(X,Y);
+     if(Target>=0 && (ForwardIntent(DzWorld::Intent::Remove,Target) || Inventory->Unequip(Target))) {RefreshPreview();return;}
+     const int32 Recipe=HUD->RecipeAt(X,Y);
+@@ -825,9 +929,9 @@ void ASurvivalCharacter::InventoryUnequipClick()
+     if(Cell>=0) {MarkedSlot=-1;SelectSlot(Cell);UseSelected();}
+ }
+ /** Avoids turning the world camera while selecting items. */
+-void ASurvivalCharacter::LookYaw(float Value) { if(!SheetVisible() && !bInventoryOpen && !BuildPointer() && !MenuVisible) AddControllerYawInput(Value); }
++void ASurvivalCharacter::LookYaw(float Value) { if(!FieldCaptured && !SheetVisible() && !bInventoryOpen && !BuildPointer() && !MenuVisible) AddControllerYawInput(Value); }
+ /** Avoids tilting the world camera while selecting items. */
+-void ASurvivalCharacter::LookPitch(float Value) { if(!SheetVisible() && !bInventoryOpen && !BuildPointer() && !MenuVisible) AddControllerPitchInput(Value); }
++void ASurvivalCharacter::LookPitch(float Value) { if(!FieldCaptured && !SheetVisible() && !bInventoryOpen && !BuildPointer() && !MenuVisible) AddControllerPitchInput(Value); }
+ /** Avoids jumping while the backpack is open. */
+ void ASurvivalCharacter::TryJump() { if(!bClimbing && !bInventoryOpen && !bCrouchHeld && !bIsCrouched) Jump(); }
+ 
+@@ -841,7 +945,7 @@ void ASurvivalCharacter::BuilderInput()
+ {
+     auto* PC=Cast<APlayerController>(Controller);
+     if(!PC) return;
+-    const bool Cursor=SheetVisible() || MenuVisible || bInventoryOpen || BuildPointer();
++    const bool Cursor=FieldCaptured || SheetVisible() || MenuVisible || bInventoryOpen || BuildPointer();
+     PC->bShowMouseCursor=Cursor;
+     if(Cursor){
+         FInputModeGameAndUI Mode;
+@@ -1485,7 +1589,7 @@ void ASurvivalCharacter::ContinueGathering()
+     auto* Node=Cast<ASurvivalHarvestActor>(HeldNode.Get());
+     if(!Node) return;
+     const auto* PC=Cast<APlayerController>(Controller);
+-    if(SheetVisible() || !PC || !PC->IsInputKeyDown(EKeys::LeftMouseButton) || bInventoryOpen || bBuildMode ||
++    if(FieldCaptured || SheetVisible() || !PC || !PC->IsInputKeyDown(EKeys::LeftMouseButton) || bInventoryOpen || bBuildMode ||
+        !Vitals || Vitals->GetVitals().Health<=0.f || !Node->CanContinue(ActiveHarvestTool()) ||
+        FindInteractionTarget()!=Node) {
+         HeldNode.Reset();
+@@ -2353,6 +2457,7 @@ void ASurvivalCharacter::CheckHeroProgress()
+         ToggleHeroSheet();
+     }
+     // Capture live screens only in the isolated packaged regression run.
++    if(Frame>=51)FieldQA(Frame);
+     if(Frame==54)FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/TEXT("HUD.png"),false,false);
+     if(Frame==57)ToggleInventory();
+     if(Frame==69){
+@@ -2377,6 +2482,48 @@ void ASurvivalCharacter::CheckHeroProgress()
+     if(Frame>=125)CheckMarketUI(Frame);
+ }
+ 
++/** Queue pointer gestures exactly as in the packaged mouse regression for talents. */
++void ASurvivalCharacter::FieldQA(int32 Frame)
++{
++    auto* PC=Cast<APlayerController>(Controller);
++    if(!PC)return;
++    const auto Event=[&](FKey Key,bool Down){
++        PC->InputKey(FInputKeyEventArgs(nullptr,INPUTDEVICEID_NONE,Key,Down?IE_Pressed:IE_Released,Down?1.f:0.f,false,0));
++    };
++    const auto Click=[&](float X,float Y){
++        TestPointer=FVector2D(X,Y);
++        Event(EKeys::LeftMouseButton,true);
++        Event(EKeys::LeftMouseButton,false);
++    };
++    if(Frame==51){TestPointer=FVector2D(869,844);Event(EKeys::LeftAlt,true);}
++    if(Frame==53)Click(869,844);
++    if(Frame==55){
++        UE_LOG(LogTemp,Display,TEXT("FieldQA belt=%d slot=%d"),int(BeltPointer),SelectedSlot);
++        Event(EKeys::LeftAlt,false);
++    }
++    if(Frame==59 || Frame==63){TestPointer=FVector2D(265,Frame==59?430:260);Event(EKeys::LeftMouseButton,true);}
++    if(Frame==61){TestPointer=FVector2D(869,844);Event(EKeys::LeftMouseButton,false);}
++    if(Frame==62){
++        UE_LOG(LogTemp,Display,TEXT("FieldQA moved=%d"),int(Inventory->GetSlot(4).Count==0 && Inventory->GetSlot(3).Count>0));
++    }
++
++    if(Frame==65){TestPointer=FVector2D(1087,844);Event(EKeys::LeftMouseButton,false);}
++    if(Frame==67){
++        UE_LOG(LogTemp,Display,TEXT("FieldQA rejected=%d"),int(Inventory->GetSlot(0).Count>0 && DragFrom<0));
++        TestPointer=FVector2D(265,260);Event(EKeys::LeftMouseButton,true);
++    }
++    if(Frame==68)TestPointer=FVector2D(731,844);
++    if(Frame==70)Event(EKeys::LeftMouseButton,false);
++    if(Frame==91)Click(610,345);
++    if(Frame==93)TestPointer=FVector2D(728,402);
++    if(Frame==94)UE_LOG(LogTemp,Display,TEXT("FieldQA pin=%d"),MapPin);
++    if(Frame==95)Click(1030,465);
++    if(Frame==97)UE_LOG(LogTemp,Display,TEXT("FieldQA survey=%d"),Survey);
++    if(Frame==126)Click(420,298);
++    if(Frame==128)Click(1240,670);
++    if(Frame==132)Click(1110,310);
++}
++
+ /** Run only after the isolated QA checkpoint. Never write these fixtures to disk. */
+ void ASurvivalCharacter::CheckMarketUI(int32 Frame)
+ {
+@@ -2389,25 +2536,27 @@ void ASurvivalCharacter::CheckMarketUI(int32 Frame)
+             if(Built){Built->SetPiece(Kind,0);Built->MarkPaid();}
+         }
+         ToggleTown();
+-        TownAction=int(DzWorld::Action::Sell);
++        TownAction=0;
+     }
+     for(TActorIterator<ASurvivalClimateDirector> It(GetWorld());It;++It){
+         auto& Stock=It->Settlement;
+         if(Frame==125){
+             Stock.Boards=8;Stock.Coins=10;Stock.Stock[1]=6;
+-            UseTown();
++
+             It->TownAccumulator=1.;
+         }
+-        if(Frame==129){
++        if(Frame==131){
+             UE_LOG(LogTemp,Display,TEXT("MarketQA sale boards=%d coins=%d food=%d"),Stock.Boards,Stock.Coins,Stock.Stock[1]);
+-            NextTown();
++            It->TownAccumulator=1.;
+         }
+-        if(Frame>130 && TownAction==int(DzWorld::Action::Buy) && GetWorld()->GetTimeSeconds()>=NextTownUse && Stock.Coins==12){
+-            UseTown();
++        if(Frame>134 && TownAction==int(DzWorld::Action::Buy) && GetWorld()->GetTimeSeconds()>=NextTownUse && Stock.Coins==12){
++            TestPointer=FVector2D(1240,670);
++            InventoryClick();
+             It->TownAccumulator=1.;
+         }
+         if(Frame>135 && !MarketCaptured && TownAction==int(DzWorld::Action::Buy) && Stock.Coins==9 && It->TownAccumulator<1.){
+             UE_LOG(LogTemp,Display,TEXT("MarketQA buy boards=%d coins=%d food=%d"),Stock.Boards,Stock.Coins,Stock.Stock[1]);
++            TestPointer=FVector2D(1110,310);
+             FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/TEXT("Handel.png"),false,false);
+             MarketCaptured=true;
+             break;
+diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.h b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.h
+index 41f254a..a75a90b 100644
+--- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.h
++++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.h
+@@ -334,6 +334,18 @@ private:
+     void MarkOrMove();
+     /** Selects the slot under the mouse pointer. */
+     void InventoryClick();
++    /** Refresh viewport input capture when changing overlays. */
++    void FieldInput();
++    /** Dispatch one click to a modal panel or belt, consuming even background clicks. */
++    bool FieldPress();
++    /** Transfer only when a live source stack is released on a compatible target. */
++    void FieldRelease();
++    /** Select a shortcut through normal equipment controls. */
++    void BeltSelect(int32 Key);
++    /** Test a complete pointer gesture through the engine input queue. */
++    void FieldQA(int32 Frame);
++    bool BeltPointer=false,FieldCaptured=false;
++    int32 DragFrom=-1,DragType=0,DragCount=0,MapPin=-1;
+     /** A held click is locked to the resource under the initial press. */
+     TWeakObjectPtr<AActor> HeldNode;
+     /** Repeat only after recovery while aim and equipment remain valid. */
+diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalFieldUI.h b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalFieldUI.h
+index 09897e4..f5224b1 100644
+--- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalFieldUI.h
++++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalFieldUI.h
+@@ -22,4 +22,49 @@ inline bool Offer(const Town& State,const Sites& Buildings,Action Choice){
+ inline bool UsesGoods(int Choice){
+     return Choice==int(Action::Deposit) || Choice==int(Action::Withdraw) || Choice==int(Action::Sow);
+ }
++/** Convert viewport pixels into chapter-local coordinates using the actual render transforms. */
++struct Mouse {
++    float X,Y,W,H;
++    /** Test half-open bounds so shared edges dispatch exactly once. */
++    bool In(float L,float T,float Width,float Height) const {
++        return X>=L && X<L+Width && Y>=T && Y<T+Height;
++    }
++    /** Inverse scale and translation of a centred board. */
++    Mouse Board(float Width,float Height,float Cx,float Cy) const {
++        const float S=std::min(W/Width,H/Height);
++        if(S<=0)return {-1,-1,0,0};
++        return {(X-W*.5f)/S+Cx,(Y-H*.5f)/S+Cy,W,H};
++    }
++    /** Sectors are 0..99, legend icons 100..103 and close 104. */
++    int Map() const {
++        if(!In(0,0,W,H))return -1;
++        const auto P=Board(1050,800,400,280);
++        if(P.In(0,0,520,520))return int(P.Y/52)*10+int(P.X/52);
++        if(P.In(542,229,270,120))return 100+int((P.Y-229)/30);
++        if(P.In(542,534,270,44))return 104;
++        if(P.In(544,493,281,30))return 105;
++        return -1;
++    }
++    /** Offer cards select. Only the separate confirmation button authorizes a purchase. */
++    int Market() const {
++        if(!In(0,0,W,H))return -1;
++        const auto P=Board(1160,760,540,335);
++        for(int I=0;I<2;++I)if(P.In(39+511*I,131,491,155))return I;
++        if(P.In(788,496,252,59))return 2;
++        for(int I=0;I<4;++I)if(P.In(40+252*I,610,244,45))return I+3;
++        return -1;
++    }
++    /** The belt is drawn at the same scale in the backpack and in world view. */
++    int Belt() const {
++        if(!In(0,0,W,H))return 0;
++        const float S=std::min({1.2f,W/950.f,H/860.f});
++        for(int K=1;K<=8;K++)if(In(W*.5f+(SlotCenter(K)-48)*S,H-93*S,96*S,77*S))return K;
++        return 0;
++    }
++};
++/** Verify compatibility before forwarding a drop to the usual inventory authority. */
++inline bool Accept(int Key,const SurvivalInventory::Stack& Stack){
++    return Key>=1 && Key<=8 && Stack.Count>0 && (Key<=4 ||
++        SurvivalEquipment::CanEquipInSlot(Stack.Type,SurvivalEquipment::QuickGear(Key)));
++}
+ }
+diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalHUD.cpp b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalHUD.cpp
+index 5929d28..119acca 100644
+--- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalHUD.cpp
++++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalHUD.cpp
+@@ -86,6 +86,9 @@ void ASurvivalHUD::DrawMarket(const ASurvivalCharacter& Hero)
+         return;
+     }
+     DzTree::CanvasBrush B{*this,SkillAtlas.Get(),SkillWidths,X,Y,S};
++    float MX=-1,MY=-1;
++    Hero.PointerXY(MX,MY);
++    const int Hover=DzFieldUI::Mouse{MX,MY,float(Canvas->SizeX),float(Canvas->SizeY)}.Market();
+     B.Icon(20,66,54,76,DzTree::Gold);
+     B.Text(TEXT("Targ i osada"),112,24,39,DzTree::Bone,1);
+     B.Text(TEXT("WSPÓLNE ZAPASY"),114,72,14,DzTree::Gold);
+@@ -94,10 +97,11 @@ void ASurvivalHUD::DrawMarket(const ASurvivalCharacter& Hero)
+     for(int I=0;I<2;++I){
+         const float A=39+511*I;
+         const bool Chosen=Hero.TownAction==int(I?DzWorld::Action::Buy:DzWorld::Action::Sell);
+-        const auto Tone=Chosen?DzTree::Gold:DzTree::Wire;
++        const auto Tone=Hover==I?DzTree::Patina:Chosen?DzTree::Gold:DzTree::Wire;
+         B.Bar(A,131,491,155,Tone);
+         B.Bar(A+1,132,489,153,Chosen?FLinearColor(.052f,.071f,.058f):DzTree::Shadow);
+-        B.Icon(Chosen?27:24,A+72,209,108,DzTree::Bone);
++        if(Hover==I)B.Icon(28,A+72,209,176,DzTree::Patina);
++        B.Icon(Hover==I?26:Chosen?27:24,A+72,209,108,DzTree::Bone);
+         if(auto* Image=GetItemIcon(int(I?ESurvivalItem::Food:ESurvivalItem::Wood)))
+             DrawTexture(Image,X+(A+40)*S,Y+177*S,64*S,64*S,0,0,1,1,FLinearColor::White);
+         else B.Icon(I?0:1,A+72,209,103,DzTree::Gold);
+@@ -112,10 +116,21 @@ void ASurvivalHUD::DrawMarket(const ASurvivalCharacter& Hero)
+     for(int I=3;I<Rows.Num() && I<7;++I)B.Text(Rows[I],45,365+30*(I-3),18,DzTree::Bone,0,0,990);
+     B.Bar(40,496,1000,59,FLinearColor(.031f,.092f,.082f));
+     B.Text(Hero.TownText(),62,508,24,DzTree::Bone,1,0,700);
+-    B.Text(TEXT("F7    Wykonaj"),1017,512,20,DzTree::Patina,0,2);
+-    if(Hero.Inventory->NoticeFresh())B.Text(Hero.Inventory->GetNotice(),45,565,17,DzTree::Gold,0,0,990);
+-    B.Bar(40,601,1000,1,DzTree::Wire);
+-    B.Text(TEXT("F3   Następna akcja       F4   Towar / nasiona       Shift + F2   Targ       F2   Zamknij"),540,618,19,DzTree::Bone,0,1,1000);
++    B.Bar(788,496,252,59,Hover==2?FLinearColor(.07f,.24f,.2f):DzTree::Shadow);
++    B.Text(TEXT("F7    Wykonaj"),914,512,20,Hover==2?DzTree::Bone:DzTree::Patina,0,1);
++    const TCHAR* Help[]={TEXT("Wybierz sprzedaż jednej deski za 2 monety. Potwierdź przyciskiem Wykonaj."),
++        TEXT("Wybierz zakup jednej racji za 3 monety. Trafi do wspólnego magazynu."),
++        TEXT("Kliknij, aby wykonać wybraną czynność jeden raz."),TEXT("Przejdź do kolejnej czynności osady."),
++        TEXT("Zmień towar przy przenoszeniu zapasów lub nasiona przy siewie."),
++        TEXT("Wróć do sprzedaży desek."),TEXT("Zamknij panel i wróć do gry.")};
++    const FString Tip=Hover>=0?FString(Help[Hover]):Hero.Inventory->NoticeFresh()?Hero.Inventory->GetNotice():
++        FString(TEXT("Wybierz ofertę i kliknij Wykonaj. PPM zamyka targ."));
++    B.Text(Tip,45,565,17,DzTree::Gold,0,0,990);
++    const TCHAR* Buttons[]={TEXT("F3   Następna akcja"),TEXT("F4   Towar / nasiona"),TEXT("Shift + F2   Targ"),TEXT("F2   Zamknij")};
++    for(int I=0;I<4;++I){
++        B.Bar(40+252*I,610,244,45,Hover==I+3?DzTree::Wire:DzTree::Shadow);
++        B.Text(Buttons[I],162+252*I,620,17,Hover==I+3?DzTree::Gold:DzTree::Bone,0,1);
++    }
+ }
+ 
+ /** Render one engraved gauge, including a non-colour low-value warning. */
+@@ -224,7 +239,7 @@ void ASurvivalHUD::DrawHUD()
+     }
+ 
+     if(Character->AvatarRow()>=0) {DrawStyle(*Character);LedgerText(TEXT("Esc   Menu i wyjście"),FLinearColor::White,16,12);return;}
+-    if(Character->Inventory && Character->IsInventoryOpen()){DrawInventory(*Character);return;}
++    if(Character->Inventory && Character->IsInventoryOpen()){DrawInventory(*Character);DrawQuickBar(*Character);return;}
+ 
+     if(Character->bTownPanel && Character->Inventory){DrawMarket(*Character);return;}
+     if(Character->Atlas && Character->Valley.IsValid() && !Character->IsBuildMode()){DrawValley(*Character);return;}
+@@ -232,7 +247,7 @@ void ASurvivalHUD::DrawHUD()
+     if(!Character->BuildPointer()){
+     LedgerBox(DzTree::Shadow,17,15,262,123);
+     LedgerBox(FLinearColor(.01f,.018f,.02f,.91f),17,141,347,49);
+-    LedgerText(TEXT("Esc  Menu    Insert  Bohater    Shift + F2  Targ"),DzTree::Gold,24,165,nullptr,.94f);
++    LedgerText(TEXT("Alt  Pasek    Insert  Bohater    Shift + F2  Targ"),DzTree::Gold,24,165,nullptr,.94f);
+     DrawVital(TEXT("Zdrowie"), Data.Health, 25.f, FLinearColor(0.98f, 0.27f, 0.18f));
+     DrawVital(TEXT("Sytość"), Data.Hunger, 53.f, FLinearColor(0.85f, 0.56f, 0.12f));
+     DrawVital(TEXT("Nawodnienie"), Data.Thirst, 81.f, FLinearColor(0.10f, 0.47f, 0.87f));
+@@ -644,6 +659,12 @@ void ASurvivalHUD::DrawQuickBar(const ASurvivalCharacter& Character)
+     const float S=FMath::Min(1.2f,FMath::Min(Canvas->SizeX/950.f,Canvas->SizeY/860.f));
+     const float X=Canvas->SizeX*.5f,Y=Canvas->SizeY-54*S;
+     const int32 Active=Character.ActiveGearSlot();
++    float MX=-1,MY=-1;
++    const bool Pointing=(Character.BeltPointer || Character.IsInventoryOpen()) && Character.PointerXY(MX,MY);
++    const int Hover=Pointing?DzFieldUI::Mouse{MX,MY,float(Canvas->SizeX),float(Canvas->SizeY)}.Belt():0;
++    const bool Drag=Pointing && Character.DragFrom>=0;
++    const auto Source=Character.Inventory->GetSlot(Drag?Character.DragFrom:0);
++    FString Hint;
+     DrawRect(FLinearColor(.006f,.013f,.016f,.93f),X-436*S,Y-39*S,872*S,77*S);
+     for(int Side:{-1,1}){
+         DrawLine(X-436*S,Y+Side*39*S,X+436*S,Y+Side*39*S,DzTree::Gold,S);
+@@ -658,7 +679,13 @@ void ASurvivalHUD::DrawQuickBar(const ASurvivalCharacter& Character)
+         const auto Type=Pack?static_cast<ESurvivalItem>(Stack.Type):Character.Inventory->GetWorn(Gear);
+         const bool Chosen=Pack?(Active<0 && Character.GetSelectedSlot()==Key-1):Gear==Active;
+         const float A=X+DzFieldUI::SlotCenter(Key)*S;
+-        const auto Tint=Chosen?DzTree::Gold:DzTree::Dim;
++        const bool Over=Hover==Key;
++        const auto Glow=Drag && !DzFieldUI::Accept(Key,Source)?DzTree::Rust:DzTree::Patina;
++        const auto Tint=Over?Glow:Chosen?DzTree::Gold:DzTree::Dim;
++        if(Over){
++            Stamp(28,A,Y-6*S,119*S,Glow);
++            Stamp(29,A,Y-6*S,84*S,Glow);
++        }
+         if(Chosen)Stamp(28,A,Y-6*S,108*S,DzTree::Gold);
+         Stamp(Chosen?27:24,A,Y-6*S,61*S,DzTree::Bone);
+         if(auto* Tex=GetItemIcon(int(Type))){
+@@ -672,6 +699,28 @@ void ASurvivalHUD::DrawQuickBar(const ASurvivalCharacter& Character)
+             B.Text(Name,0,17,14,Chosen?DzTree::Gold:DzTree::Bone,0,1,96);
+         }else LedgerText(Name,Tint,A-35*S,Y+17*S,nullptr,.8f*S);
+         if(Chosen)Stamp(23,A,Y-38*S,26*S,DzTree::Gold);
++        if(Over){
++            Hint=Name+TEXT("   •   ");
++            if(Drag){
++                Hint=USurvivalInventoryComponent::ItemName(static_cast<ESurvivalItem>(Source.Type))+TEXT("   •   ");
++                Hint+=!DzFieldUI::Accept(Key,Source)?TEXT("Nie pasuje do tego pola"):
++                    !Pack?TEXT("Upuść, aby wyposażyć"):Key==Character.DragFrom+1?TEXT("Pole źródłowe"):
++                    !Stack.Count?TEXT("Upuść, aby przenieść"):Stack.Type==Source.Type?TEXT("Połącz stosy"):TEXT("Zamień stosy");
++            }else Hint+=Type==ESurvivalItem::None?TEXT("Przeciągnij tu przedmiot z plecaka"):
++                Pack?TEXT("Kliknij, aby wybrać. F używa przedmiotu."):TEXT("Kliknij, aby dobyć");
++        }
++    }
++    if(Drag){
++        if(auto* Image=GetItemIcon(int(Source.Type)))
++            DrawTexture(Image,MX+10*S,MY-33*S,40*S,40*S,0,0,1,1,FLinearColor::White);
++        if(!Hover)Hint=TEXT("Upuść na pasek   •   PPM anuluje");
++    }
++    if(!Hint.IsEmpty() && LoadSkillAtlas()){
++        const float CX=FMath::Clamp(MX,234*S,Canvas->SizeX-234*S);
++        DzTree::CanvasBrush B{*this,SkillAtlas.Get(),SkillWidths,CX,Y-106*S,S};
++        B.Bar(-230,0,460,43,DzTree::Shadow);
++        B.Bar(-230,0,460,2,DzTree::Gold);
++        B.Text(Hint,0,10,17,DzTree::Bone,0,1,440);
+     }
+ }
+ 
+@@ -711,12 +760,12 @@ bool ASurvivalHUD::IsPreviewAt(float X,float Y) const
+ void ASurvivalHUD::DrawInventory(const ASurvivalCharacter& Character)
+ {
+     const float W=FMath::Min(1200.f,Canvas->SizeX*.96f);
+-    const float H=FMath::Min(650.f,Canvas->SizeY*.91f);
++    const float H=FMath::Min(650.f,Canvas->SizeY*.81f);
+     if(W<560.f || H<360.f) {
+         LedgerText(TEXT("Enlarge viewport to open backpack"),FLinearColor::White,20,180);
+         return;
+     }
+-    const float X=(Canvas->SizeX-W)*.5f,Y=(Canvas->SizeY-H)*.5f;
++    const float X=(Canvas->SizeX-W)*.5f,Y=FMath::Min((Canvas->SizeY-H)*.5f,Canvas->SizeY-H-110.f*FMath::Min(1.2f,Canvas->SizeY/860.f));
+     const float Pad=14.f,Gap=10.f,LeftW=(W-2*Pad-2*Gap)*.40f,MiddleW=(W-2*Pad-2*Gap)*.24f;
+     const float RightW=W-2*Pad-2*Gap-LeftW-MiddleW;
+     const float Left=X+Pad,Mid=Left+LeftW+Gap,Right=Mid+MiddleW+Gap;
+@@ -760,7 +809,7 @@ void ASurvivalHUD::DrawInventory(const ASurvivalCharacter& Character)
+             (Eating?TEXT("Pełny żołądek"):TEXT("Brak pragnienia"));
+     }
+     LedgerText(ActionText+TEXT("     M  Przenieś     N  Podziel"),FLinearColor::White,Left,Footer+21.f,nullptr,.96f*Scale);
+-    LedgerText(TEXT("G  Wyrzuć     H  Wyrzuć stos     Tab  Zamknij"),FLinearColor(.8f,.78f,.7f),Left,Footer+40.f,nullptr,.92f*Scale);
++    LedgerText(TEXT("G  Wyrzuć    H  Stos    Tab  Zamknij    LPM  Przeciągnij"),FLinearColor(.8f,.78f,.7f),Left,Footer+40.f,nullptr,.92f*Scale);
+ 
+     LedgerText(TEXT("Postać"),DzTree::Gold,Mid+36,Y+10.f,nullptr,1.38f*Scale);
+     PreviewX=Mid; PreviewY=Y+43.f; PreviewW=MiddleW; PreviewH=FMath::Min(H*.31f,MiddleW*1.25f);
+diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalValleyBattle.cpp b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalValleyBattle.cpp
+index e05dc70..e09433e 100644
+--- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalValleyBattle.cpp
++++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalValleyBattle.cpp
+@@ -101,7 +101,7 @@ void ASurvivalCharacter::BattleInput(ASurvivalBrood* Subject,int32 Nearby)
+ /** The automated player uses the same actions without depending on OS focus. */
+ bool ASurvivalCharacter::CombatHeld(FKey Key)const
+ {
+-    if(SheetVisible() && Key.IsMouseButton())return false;
++    if((FieldCaptured || Atlas || bTownPanel || bInventoryOpen || SheetVisible()) && Key.IsMouseButton())return false;
+     if(BattleLive)return BattleKeys.Contains(Key);
+     const auto* PC=Cast<APlayerController>(Controller);
+     return PC && PC->IsInputKeyDown(Key);
+@@ -110,7 +110,7 @@ bool ASurvivalCharacter::CombatHeld(FKey Key)const
+ /** Keep held movement separate from single-press combat actions. */
+ bool ASurvivalCharacter::CombatPressed(FKey Key)const
+ {
+-    if(SheetVisible() && Key.IsMouseButton())return false;
++    if((FieldCaptured || Atlas || bTownPanel || bInventoryOpen || SheetVisible()) && Key.IsMouseButton())return false;
+     if(BattleLive)return BattleKeys.Contains(Key) && !PreviousBattleKeys.Contains(Key);
+     const auto* PC=Cast<APlayerController>(Controller);
+     return PC && PC->WasInputKeyJustPressed(Key);
+diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalValleyMap.cpp b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalValleyMap.cpp
+index e77aab5..a0ea039 100644
+--- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalValleyMap.cpp
++++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalValleyMap.cpp
+@@ -48,6 +48,14 @@ void ASurvivalHUD::DrawValley(const ASurvivalCharacter& Hero)
+             FMath::Abs(Angle)>155.?TEXT("za tobą"):Angle>0?TEXT("w prawo"):TEXT("w lewo");
+         Guide+=FString::Printf(TEXT("   %.0f m   %s"),FMath::Sqrt(Best)/100.,Side);
+     } else if(Hero.Survey) Guide+=TEXT("   brak");
++    const int Pin=Hero.MapPin;
++    if(Pin>=0){
++        const auto Target=FVector(Hub(9-Pin/10),Hub(Pin%10),0)-Here;
++        const auto Turn=FRotator::NormalizeAxis(Target.Rotation().Yaw-View.Yaw);
++        const TCHAR* Side=Target.Size2D()<250?TEXT("na miejscu"):FMath::Abs(Turn)<14?TEXT("prosto"):
++            FMath::Abs(Turn)>155?TEXT("za tobą"):Turn>0?TEXT("w prawo"):TEXT("w lewo");
++        if(!Hero.Atlas)Guide=FString::Printf(TEXT("Cel %c%d    %.0f m    %s"),'A'+Pin%10,Pin/10+1,Target.Size2D()/100.,Side);
++    }
+     if(!Hero.Atlas){
+         LedgerBox(Ink,Canvas->SizeX*.5f-193,18,386,48);
+         LedgerText(FString::Printf(TEXT("Sektor %s    M  Mapa    U  Zbieraj    N  %+.0f m    E  %+.0f m"),*Sector,Here.X/100.,Here.Y/100.),Paper,Canvas->SizeX*.5f-172,24);
+@@ -56,6 +64,9 @@ void ASurvivalHUD::DrawValley(const ASurvivalCharacter& Hero)
+     }
+     DrawRect(FLinearColor(.001f,.005f,.008f,.72f),0,0,Canvas->SizeX,Canvas->SizeY);
+     LedgerBox(Ink,X-35*S,Y-38*S,876*S,636*S);
++    float MX=-1,MY=-1;
++    Hero.PointerXY(MX,MY);
++    const int Hover=DzFieldUI::Mouse{MX,MY,float(Canvas->SizeX),float(Canvas->SizeY)}.Map();
+     Box(538,-9,1,540,DzTree::Wire);
+     Stamp(20,X+785*S,Y+25*S,75*S,Gold);
+     Stamp(23,X+260*S,Y-30*S,26*S,Gold);
+@@ -77,6 +88,9 @@ void ASurvivalHUD::DrawValley(const ASurvivalCharacter& Hero)
+             const float H=FMath::Clamp(float(Height(Hub(F),Hub(A))/1500.),0.f,1.f);
+             const FLinearColor C(.009f+H*.072f,.033f+H*.085f,.033f+H*.072f);
+             Box(A*D,B*D,D-1,D-1,(F==I && A==J)?FLinearColor(.21f,.134f,.048f):C);
++            const bool Over=Hover==10*B+A;
++            if(Over)Stamp(28,X+(A*D+26)*S,Y+(B*D+26)*S,90*S,DzTree::Patina);
++            if(Pin==10*B+A || Over)Stamp(29,X+(A*D+26)*S,Y+(B*D+26)*S,51*S,Over?DzTree::Patina:Gold);
+             Symbol(Kind(F,A),A*D+26,B*D+26);
+         }
+     }
+@@ -111,13 +125,26 @@ void ASurvivalHUD::DrawValley(const ASurvivalCharacter& Hero)
+     Label(Sector,550,112,2.1f,Gold);
+     Label(FString::Printf(TEXT("N  %+.0f m     E  %+.0f m"),Here.X/100.,Here.Y/100.),550,154,1,Paper);
+     Label(TEXT("GŁÓWNE ZASOBY"),550,206,.96f,Gold);
+-    for(int K=0;K<4;++K){Symbol(K,557,244+K*30);Label(Names[K],580,236+K*30,1,Paper);}
++    for(int K=0;K<4;++K){
++        if(Hover==100+K || Hero.Survey==K+2)Box(542,229+K*30,270,29,DzTree::Wire);
++        Symbol(K,557,244+K*30);
++        Label(Names[K],580,236+K*30,1,Hover==100+K?Gold:Paper);
++    }
+     Box(552,370,9,9,FLinearColor(.32f,.92f,.95f));Label(TEXT("Twoje budowle"),580,366,1,Paper);
+-    Label(TEXT("Pakunki w środku każdego pola."),550,422,.94f,Paper);
+-    Label(TEXT("U   Zbierz w promieniu 2,5 m"),550,447,.94f,Paper);
+-    Label(TEXT("5   Topór      6   Kilof"),550,472,.94f,Paper);
+-    Box(544,493,281,30,DzTree::Shadow);
++    if(Hover>=0 && Hover<100){
++        const int R=Hover/10,C=Hover%10;
++        const auto Delta=FVector(Hub(9-R),Hub(C),0)-Here;
++        Label(FString::Printf(TEXT("%c%d   •   %s"),'A'+C,R+1,Names[Kind(9-R,C)]),550,410,1.08f,Gold);
++        Label(FString::Printf(TEXT("Do środka sektora   %.0f m"),Delta.Size2D()/100.),550,436,1,Paper);
++        Label(Hover==Pin?TEXT("LPM   Usuń cel"):TEXT("LPM   Wyznacz cel"),550,462,1,DzTree::Patina);
++    }else{
++        Label(Hover>=100 && Hover<=103?TEXT("LPM   Śledź zasób lub wyłącz trop"):TEXT("LPM   Wskaż sektor lub zasób"),550,410,.94f,Paper);
++        Label(Hover==105?TEXT("Kliknij, aby zmienić trop"):TEXT("U   Zbierz w promieniu 2,5 m"),550,436,.94f,Paper);
++        Label(Pin<0?FString(TEXT("Kliknij pole, aby dodać cel")):FString::Printf(TEXT("Cel   %c%d    •    Kliknij ponownie, by usunąć"),'A'+Pin%10,Pin/10+1),550,462,.86f,Gold);
++    }
++    Box(544,493,281,30,Hover==105?DzTree::Wire:DzTree::Shadow);
+     Label(Guide,550,500,FMath::Min(.94f,31.f/FMath::Max(1,Guide.Len())),Gold);
+     Label(TEXT("Północ u góry     /     1 pole = 100 m"),0,544,1,Paper);
+-    Label(TEXT("M    Zamknij mapę"),550,544,1.05f,Gold);
++    if(Hover==104)Box(542,534,270,44,DzTree::Wire);
++    Label(TEXT("M / PPM    Zamknij mapę"),550,544,1.05f,Gold);
+ }
