@@ -1,7 +1,129 @@
+diff --git a/tests/LedgerChecks.py b/tests/LedgerChecks.py
+new file mode 100644
+index 0000000..e26b038
+--- /dev/null
++++ b/tests/LedgerChecks.py
+@@ -0,0 +1,107 @@
++"""Run production ledger methods against a recording canvas without Unreal."""
++from pathlib import Path
++import tempfile
++import subprocess
++
++ROOT = Path(__file__).resolve().parents[1]
++HUD = (ROOT / 'unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalHUD.cpp').read_text(encoding='utf-8-sig')
++
++def extract(start, end):
++    """Extract the exact implementation to prevent test-only rendering rules."""
++    first = HUD.index(start)
++    return HUD[first:HUD.index(end, first)]
++
++STUB = r'''
++#include <algorithm>
++#include <cassert>
++#include <string>
++#define TEXT(x) x
++using int32=int;
++using UFont=int;
++struct FString:std::string {
++    using std::string::string;
++    /** Test literal membership. */
++    bool Contains(const char* x)const{return find(x)!=npos;}
++    /** Substitute the value label for a canvas call count. */
++    static FString Printf(const char*,float){return "value";}
++};
++struct FLinearColor{float R,G,B,A=1;};
++namespace FMath {using std::max; /** Clamp gauge fill. */
++float Clamp(float x,float low,float high){return std::clamp(x,low,high);}
++/** Prevent negative text bounds. */
++float Max(float x,float y){return max(x,y);}}
++struct ASurvivalHUD;
++struct Cursor {
++    float x=0,y=0;
++    /** Report the simulated viewport coordinates. */
++    bool GetMousePosition(float& a,float& b){a=x;b=y;return true;}
++};
++struct Atlas {/** Stand in for a loaded texture. */ int Get(){return 1;}};
++struct View {int SizeX=1600;};
++struct ASurvivalHUD{
++    View viewport,*Canvas=&viewport;
++    Atlas SkillAtlas;
++    int SkillWidths=0,labels=0,lines=0,rects=0,raw=0,icons=0,scenes=0,last=0;
++    bool ready=true;
++    float width=0;
++    Cursor pc;
++    /** Report atlas availability. */
++    bool LoadSkillAtlas(){return ready;}
++    /** Return the viewport input fixture. */
++    Cursor* GetOwningPlayerController(){return &pc;}
++    /** Count fallback labels. */
++    template<class... T>void DrawText(T...){raw++;}
++    /** Count engraved corner strokes. */
++    template<class... T>void DrawLine(T...){lines++;}
++    /** Measure the final gauge fill. */
++    void DrawRect(FLinearColor,float,float,float w,float){rects++;width=w;}
++    void Stamp(int,float,float,float,FLinearColor);
++    bool OverCell(float,float,float,float);
++    void LedgerBox(FLinearColor,float,float,float,float);
++    void LedgerText(const FString&,FLinearColor,float,float,UFont* =nullptr,float=1,bool=false);
++    void DrawVital(const FString&,float,float,const FLinearColor&);
++};
++namespace DzTree{
++constexpr FLinearColor Bone{1,1,1},Rust{1,0,0},Gold{1,1,0},Wire{0,0,0};
++struct CanvasBrush{
++    ASurvivalHUD& H;
++    int atlas,width,x,y,s;
++    /** Count atlas labels. */
++    template<class... T>void Text(T...){H.labels++;}
++    /** Count visible forest backdrops. */
++    template<class... T>void Blit(T...){H.scenes++;}
++    /** Record the final gauge symbol. */
++    void Icon(int id,float,float,float,FLinearColor){H.icons++;H.last=id;}
++};}
++'''
++CHECK = r'''
++/** Cover hover edges, glyph fallback, undersized panels and clamped vitals. */
++int main(){
++    ASurvivalHUD H;
++    using namespace DzTree;
++    H.LedgerBox(Wire,0,0,-1,50);assert(!H.rects);
++    H.LedgerBox(Wire,0,0,110,50);assert(H.rects==3 && !H.scenes);
++    H.LedgerBox(Wire,0,0,450,150);assert(H.lines==10 && H.scenes==1);
++    H.LedgerText("Plecak",Bone,0,0);H.LedgerText("a\nb",Bone,0,0);
++    assert(H.raw==1 && H.labels==1);
++    assert(H.OverCell(0,0,20,20));H.pc.x=20;assert(!H.OverCell(0,0,20,20));
++    H.DrawVital("HP",-5,25,Bone);assert(H.width==0 && H.labels==4 && H.last==18);
++    H.DrawVital("Food",110,53,Bone);assert(H.width==200 && H.last==0);
++    H.DrawVital("Water",50,81,Bone);assert(H.width==100 && H.last==22);
++    H.DrawVital("Stamina",80,109,Bone);assert(H.icons==8 && H.last==14);
++    H.ready=false;H.Stamp(2,0,0,22,Gold);H.LedgerText("Fallback",Bone,0,0);
++    assert(H.icons==8 && H.raw==2);
++}
++'''
++def main():
++    """Compile the real methods and run the assertions in a fresh directory."""
++    with tempfile.TemporaryDirectory() as tmp:
++        cpp = Path(tmp) / 'ledger.cpp'
++        cpp.write_text(STUB + extract('void ASurvivalHUD::LedgerText','/** Compose from owner') +
++                       extract('void ASurvivalHUD::DrawVital','/** Samples the local') + CHECK)
++        subprocess.run(['g++','-std=c++20','-Wall','-Werror','-fsanitize=undefined',str(cpp),'-o',str(cpp.with_suffix(''))],check=True)
++        subprocess.run([str(cpp.with_suffix(''))],check=True)
++        print('PASS: ledger panels, labels, cursor, stamps and gauges')
++
++if __name__ == '__main__':
++    main()
 diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.cpp b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.cpp
-index 8e3abc1..c3f0996 100644
+index 8e3abc1..c85e918 100644
 --- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.cpp
 +++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.cpp
+@@ -503,7 +503,7 @@ FString ASurvivalCharacter::GetToolName() const
+ {
+     const auto Current=Inventory?Inventory->GetActiveVisualItem(ActiveWeaponSlot,EquippedTool):ESurvivalItem::None;
+     if(Current!=ESurvivalItem::None) return USurvivalInventoryComponent::ItemName(Current);
+-    return TEXT("Hands");
++    return TEXT("Puste ręce");
+ }
+ /** Returns the targeted resource's current state for the HUD. */
+ FString ASurvivalCharacter::GetHarvestPrompt() const
 @@ -2349,6 +2349,24 @@ void ASurvivalCharacter::CheckHeroProgress()
          UE_LOG(LogTemp,Display,TEXT("TraitsQA ok=%d reload=%d chapter=%d ranks=%d,%d,%d,%d free=%d passive=%d"),int(TraitsOk),int(Reload),AttributesOpen,P.Field[0],P.Field[1],P.Field[2],P.Field[3],P.Free(),P.Passive());
          const bool Ok=TreeMouseQA && TraitsOk && SheetVisible() && P.Total()==90 && P.Level()==10 && P.Free()==7 && P.Bonus(DzHero::Wood)==6;
@@ -27,8 +149,19 @@ index 8e3abc1..c3f0996 100644
          UKismetSystemLibrary::QuitGame(this,PC,EQuitPreference::Quit,false);
      }
  }
+diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCheckpoint.cpp b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCheckpoint.cpp
+index 64be13a..3a816ff 100644
+--- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCheckpoint.cpp
++++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCheckpoint.cpp
+@@ -169,5 +169,5 @@ void ASurvivalCharacter::ApplyCheckpoint(const DzWorld::Snapshot& State){
+     SetActorLocationAndRotation(T.GetLocation(),T.GetRotation(),false,nullptr,ETeleportType::TeleportPhysics);
+     if(Controller) Controller->SetControlRotation(T.Rotator());
+     EnterWorld();
+-    Inventory->SetNotice(TEXT("World restored"));
++    Inventory->SetNotice(TEXT("Wczytano świat"));
+ }
 diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalHUD.cpp b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalHUD.cpp
-index bed55df..a09c852 100644
+index bed55df..a1e8af3 100644
 --- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalHUD.cpp
 +++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalHUD.cpp
 @@ -20,14 +20,19 @@
@@ -108,7 +241,7 @@ index bed55df..a09c852 100644
          Box(0,0,800,600,FLinearColor(.015,.026,.025,.97));
          Box(0,0,800,4,Gold);
          Text(TEXT("DZIKIE ZIEMIE"),32,23,1.9f,Gold);
-@@ -120,33 +125,35 @@ void ASurvivalHUD::DrawHUD()
+@@ -120,33 +125,37 @@ void ASurvivalHUD::DrawHUD()
          return;
      }
  
@@ -116,7 +249,7 @@ index bed55df..a09c852 100644
 -    if(!Character->BuildPointer()) DrawText(TEXT("Esc   Menu i sterowanie"),FLinearColor::White,24,168);
 +    if(Character->AvatarRow()>=0) {DrawStyle(*Character);LedgerText(TEXT("Esc   Menu i wyjście"),FLinearColor::White,16,12);return;}
 +    if(Character->Inventory && Character->IsInventoryOpen()){DrawInventory(*Character);return;}
-+    if(!Character->BuildPointer()) LedgerText(TEXT("Esc   Menu i sterowanie"),FLinearColor::White,24,168);
++
      const FString Panel=Character->TownText();
      if(!Panel.IsEmpty()){
          float LineY=55;
@@ -138,6 +271,8 @@ index bed55df..a09c852 100644
 -    DrawVital(TEXT("WATER"), Data.Thirst, 81.f, FLinearColor(0.10f, 0.47f, 0.87f));
 -    DrawVital(TEXT("STAMINA"), Data.Stamina, 109.f, FLinearColor(0.17f, 0.76f, 0.36f));
 +    LedgerBox(DzTree::Shadow,17,15,262,123);
++    LedgerBox(FLinearColor(.01f,.018f,.02f,.91f),17,141,347,49);
++    LedgerText(TEXT("Esc  Sterowanie     Insert  Bohater"),DzTree::Gold,24,165,nullptr,.94f);
 +    DrawVital(TEXT("Zdrowie"), Data.Health, 25.f, FLinearColor(0.98f, 0.27f, 0.18f));
 +    DrawVital(TEXT("Sytość"), Data.Hunger, 53.f, FLinearColor(0.85f, 0.56f, 0.12f));
 +    DrawVital(TEXT("Nawodnienie"), Data.Thirst, 81.f, FLinearColor(0.10f, 0.47f, 0.87f));
@@ -153,7 +288,7 @@ index bed55df..a09c852 100644
              Climate.Year, Climate.DayOfYear, Hour, Minute, *Climate.Season.ToString(),
              *Climate.Weather.ToString()), FLinearColor(0.78f, 0.87f, 0.92f), 24.f, 145.f);
          break;
-@@ -165,10 +172,10 @@ void ASurvivalHUD::DrawHUD()
+@@ -165,10 +174,10 @@ void ASurvivalHUD::DrawHUD()
                  const auto* Inv=Character->Inventory.Get();
                  const FLinearColor Ink(.014,.022,.021,.975),Paper(.98,.94,.81),Gold(.99,.66,.23),Muted(.60,.66,.59),Jade(.32,.89,.60),Rust(1,.34,.20);
                  const auto Box=[&](float X,float Y,float W,float H,FLinearColor Color){
@@ -166,7 +301,7 @@ index bed55df..a09c852 100644
                  };
                  const auto Line=[&](float X,float Y,float U,float V,FLinearColor Color){
                      DrawLine(G.X+X*G.S,G.Y+Y*G.S,G.X+U*G.S,G.Y+V*G.S,Color,1.5f*G.S);
-@@ -194,8 +201,8 @@ void ASurvivalHUD::DrawHUD()
+@@ -194,8 +203,8 @@ void ASurvivalHUD::DrawHUD()
                          const auto Cost=SurvivalBuild::Price(Character->BuildPiece,Character->BuildFinish,K);
                          if(Cost.Amount) Costs+=FString::Printf(TEXT(" %d × %s"),Cost.Amount*Character->Strip,Supply(Cost.Material));
                      }
@@ -177,7 +312,7 @@ index bed55df..a09c852 100644
                  }
                  const auto* Aim=Character->AimedPiece();
                  if(Character->BuildPointer()){
-@@ -223,7 +230,7 @@ void ASurvivalHUD::DrawHUD()
+@@ -223,7 +232,7 @@ void ASurvivalHUD::DrawHUD()
                          const float K=FMath::Min(Size,MaxW/FMath::Max(1.f,TW));
                          Label(CX-TW*K*.5f,TY,Msg,K,C);
                      };
@@ -186,7 +321,7 @@ index bed55df..a09c852 100644
                      Box(4,6,460,531,FLinearColor(0,0,0,.32));
                      Box(0,0,460,531,Ink);
                      Box(0,0,460,2,Gold);
-@@ -299,7 +306,7 @@ void ASurvivalHUD::DrawHUD()
+@@ -299,7 +308,7 @@ void ASurvivalHUD::DrawHUD()
                              if(R.Amount){Cost(R,RowY);RowY+=21;}
                          }
                          const int32 Num=Character->Affordable(Focus);
@@ -195,7 +330,7 @@ index bed55df..a09c852 100644
                      }
                      return;
                  }
-@@ -307,36 +314,36 @@ void ASurvivalHUD::DrawHUD()
+@@ -307,36 +316,36 @@ void ASurvivalHUD::DrawHUD()
                  const int Id=int(Character->SelectedProject());
                  const int Num=Character->Affordable(Id);
                  const float Y=Canvas->SizeY-105*G.S;
@@ -250,7 +385,7 @@ index bed55df..a09c852 100644
                  return;
              }
              if(Character->Valley.IsValid()){
-@@ -351,23 +358,23 @@ void ASurvivalHUD::DrawHUD()
+@@ -351,23 +360,23 @@ void ASurvivalHUD::DrawHUD()
              const auto* Pack=Character->Inventory.Get();
              const float Bottom=Canvas->SizeY-78.f;
              const float Width=FMath::Min(620.f,Canvas->SizeX-32.f);
@@ -282,7 +417,7 @@ index bed55df..a09c852 100644
          }
      }
  }
-@@ -384,18 +391,19 @@ void ASurvivalHUD::DrawStory(const ASurvivalCharacter& Character)
+@@ -384,21 +393,22 @@ void ASurvivalHUD::DrawStory(const ASurvivalCharacter& Character)
      const auto Step=Story.GetStage();
      const bool Expanded=Character.IsJournalOpen();
      if(Story.GetMode()==SurvivalStory::Mode::Sandbox) {
@@ -309,8 +444,18 @@ index bed55df..a09c852 100644
 +    LedgerText(UTF8_TO_TCHAR(SurvivalStory::Objective(Step)),FLinearColor(.80f,.88f,.84f),X+11.f,Y+51.f,nullptr,.90f*Scale);
      FString Detail;
      if(Step==SurvivalStory::Stage::Gather) {
-         Detail=FString::Printf(TEXT("Wood %d/%d | Bark %d/%d"),
-@@ -414,8 +422,8 @@ void ASurvivalHUD::DrawStory(const ASurvivalCharacter& Character)
+-        Detail=FString::Printf(TEXT("Wood %d/%d | Bark %d/%d"),
++        Detail=FString::Printf(TEXT("Drewno %d/%d | Kora %d/%d"),
+             FMath::Min(Inv->CountItem(ESurvivalItem::Wood),SurvivalStory::WoodGoal),SurvivalStory::WoodGoal,
+             FMath::Min(Inv->CountItem(ESurvivalItem::Bark),SurvivalStory::BarkGoal),SurvivalStory::BarkGoal);
+     } else if(SurvivalStory::NeedsMentor(Step)) {
+@@ -409,46 +419,50 @@ void ASurvivalHUD::DrawStory(const ASurvivalCharacter& Character)
+             const FRotator Yaw(0,PC?PC->GetControlRotation().Yaw:Character.GetActorRotation().Yaw,0);
+             const FVector Forward=Yaw.RotateVector(FVector::ForwardVector),Right=Yaw.RotateVector(FVector::RightVector);
+             const double F=FVector::DotProduct(Offset,Forward),R=FVector::DotProduct(Offset,Right);
+-            const TCHAR* Direction=FMath::Abs(F)>=FMath::Abs(R)?(F>=0?TEXT("ahead"):TEXT("behind")):(R>=0?TEXT("right"):TEXT("left"));
++            const TCHAR* Direction=FMath::Abs(F)>=FMath::Abs(R)?(F>=0?TEXT("przed tobą"):TEXT("za tobą")):(R>=0?TEXT("w prawo"):TEXT("w lewo"));
+             Detail=FString::Printf(TEXT("Mentor: %.1f m | %s"),Offset.Size2D()/100.,Direction);
              const FVector Projected=Project(Mentor+FVector(0,0,198));
              if(Projected.Z>0.f && Projected.X>36.f && Projected.X<Canvas->SizeX-36.f && Projected.Y>10.f && Projected.Y<Canvas->SizeY-30.f)
              {
@@ -321,9 +466,16 @@ index bed55df..a09c852 100644
              }
          } else Detail=TEXT("Mentor missing - place NPC or use F9 sandbox.");
      } else if(Step==SurvivalStory::Stage::CraftHammer) {
-@@ -427,28 +435,32 @@ void ASurvivalHUD::DrawStory(const ASurvivalCharacter& Character)
+-        Detail=FString::Printf(TEXT("Stone %d/2 | Branch %d/1 | Rope %d/1"),
++        Detail=FString::Printf(TEXT("Kamień %d/2 | Gałąź %d/1 | Lina %d/1"),
+             FMath::Min(Inv->CountItem(ESurvivalItem::Stone),2),FMath::Min(Inv->CountItem(ESurvivalItem::Branch),1),FMath::Min(Inv->CountItem(ESurvivalItem::Rope),1));
+     } else if(Step==SurvivalStory::Stage::BuildWorkshop) {
+-        Detail=FString::Printf(TEXT("Wood %d/8 | Stone %d/4"),
++        Detail=FString::Printf(TEXT("Drewno %d/8 | Kamień %d/4"),
+             FMath::Min(Inv->CountItem(ESurvivalItem::Wood),8),FMath::Min(Inv->CountItem(ESurvivalItem::Stone),4));
      } else if(Step==SurvivalStory::Stage::ExpeditionOre) {
-         Detail=FString::Printf(TEXT("Iron %d/2 | Copper %d/2"),
+-        Detail=FString::Printf(TEXT("Iron %d/2 | Copper %d/2"),
++        Detail=FString::Printf(TEXT("Żelazo %d/2 | Miedź %d/2"),
              FMath::Min(Inv->CountItem(ESurvivalItem::IronOre),2),FMath::Min(Inv->CountItem(ESurvivalItem::CopperOre),2));
 -    } else Detail=FString::Printf(TEXT("Objectives completed: %d / %d"),SurvivalStory::JournalProgress(Step),
 +    } else Detail=FString::Printf(TEXT("Ukończone cele: %d / %d"),SurvivalStory::JournalProgress(Step),
@@ -354,7 +506,7 @@ index bed55df..a09c852 100644
          Line+=Row;
      }
 -    DrawText(TEXT("KNOWLEDGE"),FLinearColor(.90f,.77f,.46f),X+11.f,Line,nullptr,.85f*Scale);Line+=Row;
-+    LedgerText(TEXT("KNOWLEDGE"),FLinearColor(.90f,.77f,.46f),X+11.f,Line,nullptr,.85f*Scale);Line+=Row;
++    LedgerText(TEXT("WIEDZA"),FLinearColor(.90f,.77f,.46f),X+11.f,Line,nullptr,.85f*Scale);Line+=Row;
      for(int32 I=0;I<static_cast<int32>(SurvivalStory::Skill::Count);++I) {
          const auto Skill=static_cast<SurvivalStory::Skill>(I);const bool Learned=Story.Knows(Skill);
 -        DrawText(FString(Learned?TEXT("[x] "):TEXT("[ ] "))+UTF8_TO_TCHAR(SurvivalStory::SkillName(Skill)),
@@ -362,19 +514,18 @@ index bed55df..a09c852 100644
              Learned?FLinearColor(.52f,.80f,.55f):FLinearColor(.52f,.59f,.59f),X+11.f,Line,nullptr,.83f*Scale);
          Line+=Row;
      }
-@@ -484,11 +496,17 @@ void ASurvivalHUD::DrawSlot(const ASurvivalCharacter& Character,int32 Index,floa
+@@ -484,11 +498,17 @@ void ASurvivalHUD::DrawSlot(const ASurvivalCharacter& Character,int32 Index,floa
      const auto Stack=Character.Inventory->GetSlot(Index);
      const bool Selected=Character.GetSelectedSlot()==Index;
      const bool Marked=Character.GetMarkedSlot()==Index;
 -    const FLinearColor Border=Marked?FLinearColor(0.20f,0.85f,0.6f):Selected?FLinearColor(0.95f,0.72f,0.28f):FLinearColor(.23f,.18f,.12f);
--    DrawRect(Border,X,Y,W-4.f,H-4.f);
++    const bool Over=Character.IsInventoryOpen() && OverCell(X,Y,W,H);
++    const FLinearColor Border=Over?DzTree::Bone:Marked?FLinearColor(0.20f,0.85f,0.6f):Selected?FLinearColor(0.95f,0.72f,0.28f):FLinearColor(.115f,.135f,.122f);
+     DrawRect(Border,X,Y,W-4.f,H-4.f);
 -    DrawRect(FLinearColor(.052f,.041f,.029f,.97f),X+2.f,Y+2.f,W-8.f,H-8.f);
 -    DrawText(FString::FromInt(Index+1),FLinearColor(0.58f,0.68f,0.68f),X+7.f,Y+5.f,nullptr,0.85f);
 -    if(Stack.Count<=0) { DrawText(TEXT("-"),FLinearColor(0.42f,0.48f,0.48f),X+W*0.5f,Y+H*0.44f); return; }
-+    const bool Over=Character.IsInventoryOpen() && OverCell(X,Y,W,H);
-+    const FLinearColor Border=Over?DzTree::Bone:Marked?FLinearColor(0.20f,0.85f,0.6f):Selected?FLinearColor(0.95f,0.72f,0.28f):FLinearColor(.23f,.18f,.12f);
-+    LedgerBox(Border,X,Y,W-4.f,H-4.f);
-+    DrawRect(Over?FLinearColor(.058f,.12f,.119f):Selected?FLinearColor(.094f,.074f,.043f):FLinearColor(.011f,.023f,.026f,.82f),X+2,Y+2,W-8,H-8);
++    DrawRect(Over?FLinearColor(.058f,.12f,.119f):Selected?FLinearColor(.094f,.074f,.043f):FLinearColor(.011f,.023f,.026f,.97f),X+2,Y+2,W-8,H-8);
 +    if(Selected || Marked || Over)Stamp(23,X+W*.5f-2,Y+4,20,Border);
 +    if(H>=80 && Stack.Count>0){
 +        const float RingSize=FMath::Min(W*.78f,H*.61f);
@@ -385,7 +536,7 @@ index bed55df..a09c852 100644
      const ESurvivalItem Type=static_cast<ESurvivalItem>(Stack.Type);
      FLinearColor Color(0.62f,0.60f,0.55f);
      switch(Type) {
-@@ -506,10 +524,10 @@ void ASurvivalHUD::DrawSlot(const ASurvivalCharacter& Character,int32 Index,floa
+@@ -506,10 +526,10 @@ void ASurvivalHUD::DrawSlot(const ASurvivalCharacter& Character,int32 Index,floa
          const FString Label=USurvivalInventoryComponent::ItemName(Type);
          const float FontScale=FMath::Min(.98f,(W-16.f)/(Label.Len()*7.f+1));
          if(auto* Icon=GetItemIcon(static_cast<int32>(Type)))
@@ -400,7 +551,7 @@ index bed55df..a09c852 100644
          return;
      }
      const float IconSize=FMath::Min3(28.f,W*.32f,H*.47f);
-@@ -517,12 +535,12 @@ void ASurvivalHUD::DrawSlot(const ASurvivalCharacter& Character,int32 Index,floa
+@@ -517,12 +537,12 @@ void ASurvivalHUD::DrawSlot(const ASurvivalCharacter& Character,int32 Index,floa
      if(auto* Icon=GetItemIcon(static_cast<int32>(Type))) {
          DrawTexture(Icon,X+6.f,Y+H*.40f,IconSize,IconSize,0,0,1,1,Hue);
          LabelX=X+IconSize+9.f;
@@ -416,7 +567,7 @@ index bed55df..a09c852 100644
  }
  
  /** Render four backpack slots and four equipped items in keyboard order. */
-@@ -532,7 +550,7 @@ void ASurvivalHUD::DrawQuickBar(const ASurvivalCharacter& Character)
+@@ -532,7 +552,7 @@ void ASurvivalHUD::DrawQuickBar(const ASurvivalCharacter& Character)
      const float X=(Canvas->SizeX-W*8.f)*.5f;
      const float Y=Canvas->SizeY-72.f;
      for(int32 I=0;I<4;++I) DrawSlot(Character,I,X+I*W,Y,W,58.f);
@@ -425,7 +576,7 @@ index bed55df..a09c852 100644
      const int32 Active=Character.ActiveGearSlot();
      for(int32 Key=5;Key<=8;++Key) {
          const float Left=X+(Key-1)*W;
-@@ -540,13 +558,13 @@ void ASurvivalHUD::DrawQuickBar(const ASurvivalCharacter& Character)
+@@ -540,13 +560,13 @@ void ASurvivalHUD::DrawQuickBar(const ASurvivalCharacter& Character)
          const auto Item=Character.Inventory->GetWorn(Slot);
          const bool Equipped=Item!=ESurvivalItem::None;
          const FLinearColor Gold(.98f,.73f,.29f);
@@ -443,7 +594,7 @@ index bed55df..a09c852 100644
              FMath::Min(.88f,(W-16.f)/FMath::Max(1.f,Label.Len()*6.f)));
      }
  }
-@@ -589,7 +607,7 @@ void ASurvivalHUD::DrawInventory(const ASurvivalCharacter& Character)
+@@ -589,7 +609,7 @@ void ASurvivalHUD::DrawInventory(const ASurvivalCharacter& Character)
      const float W=FMath::Min(1200.f,Canvas->SizeX*.96f);
      const float H=FMath::Min(650.f,Canvas->SizeY*.91f);
      if(W<560.f || H<360.f) {
@@ -452,7 +603,7 @@ index bed55df..a09c852 100644
          return;
      }
      const float X=(Canvas->SizeX-W)*.5f,Y=(Canvas->SizeY-H)*.5f;
-@@ -599,48 +617,56 @@ void ASurvivalHUD::DrawInventory(const ASurvivalCharacter& Character)
+@@ -599,48 +619,56 @@ void ASurvivalHUD::DrawInventory(const ASurvivalCharacter& Character)
      const float Scale=FMath::Min3(1.f,W/1000.f,H/540.f);
      auto* Inv=Character.Inventory.Get();
      if(!Inv) return;
@@ -483,7 +634,7 @@ index bed55df..a09c852 100644
      const float Footer=GridY+3.f*CellH+6.f;
 -    DrawRect(FLinearColor(.21f,.14f,.065f),GridX+LeftW-105,GridY-71,105,26);
 -    DrawText(TEXT("Merge stacks"),FLinearColor(.99f,.85f,.54f),GridX+LeftW-98,GridY-66,nullptr,.92f);
-+    LedgerBox(FLinearColor(.21f,.14f,.065f),GridX+LeftW-105,GridY-71,105,26);
++    LedgerBox(OverCell(GridX+LeftW-105,GridY-71,105,26)?FLinearColor(.052f,.201f,.148f):FLinearColor(.21f,.14f,.065f),GridX+LeftW-105,GridY-71,105,26);
 +    LedgerText(TEXT("Scal stosy"),FLinearColor(.99f,.85f,.54f),GridX+LeftW-98,GridY-66,nullptr,.92f);
      const auto Current=Inv->GetSlot(Character.GetSelectedSlot());
      if(Current.Count>0) {
@@ -528,13 +679,13 @@ index bed55df..a09c852 100644
      EquipX=Mid; EquipY=WornY+20.f; EquipW=MiddleW;
      EquipH=(Y+H-48.f-EquipY)/SurvivalEquipment::Slots;
      const auto Selected=Inv->GetSlot(Character.GetSelectedSlot());
-@@ -649,16 +675,18 @@ void ASurvivalHUD::DrawInventory(const ASurvivalCharacter& Character)
+@@ -649,16 +677,18 @@ void ASurvivalHUD::DrawInventory(const ASurvivalCharacter& Character)
          const int32 SlotID=static_cast<int32>(Slot);
          const auto Type=Inv->GetWorn(SlotID); const float Row=EquipY+I*EquipH;
          const bool Compatible=Selected.Count>0 && SurvivalEquipment::CanEquipInSlot(Selected.Type,Slot);
 -        DrawRect(Compatible?FLinearColor(.15f,.34f,.23f):FLinearColor(.075f,.058f,.042f),EquipX,Row,EquipW,EquipH-2.f);
 -        DrawText(USurvivalInventoryComponent::EquipmentSlotName(SlotID)+TEXT(": ")+USurvivalInventoryComponent::ItemName(Type),
-+        LedgerBox(Compatible?FLinearColor(.15f,.34f,.23f):FLinearColor(.075f,.058f,.042f),EquipX,Row,EquipW,EquipH-2.f);
++        DrawRect(Compatible?FLinearColor(.15f,.34f,.23f):FLinearColor(.032f,.054f,.053f),EquipX,Row,EquipW,EquipH-2.f);
 +        if(OverCell(EquipX,Row,EquipW,EquipH))DrawRect(DzTree::Gold,EquipX,Row,3,EquipH-2);
 +        if(Type!=ESurvivalItem::None)Stamp(23,EquipX+EquipW-12,Row+EquipH*.5f,21,DzTree::Gold);
 +        LedgerText(USurvivalInventoryComponent::EquipmentSlotName(SlotID)+TEXT(": ")+USurvivalInventoryComponent::ItemName(Type),
@@ -552,24 +703,25 @@ index bed55df..a09c852 100644
  }
  
  /** Match the exact button rectangle used by the inventory renderer. */
-@@ -694,12 +722,12 @@ void ASurvivalHUD::DrawTracker(const ASurvivalCharacter& Character)
+@@ -694,12 +724,12 @@ void ASurvivalHUD::DrawTracker(const ASurvivalCharacter& Character)
      const auto Type=static_cast<ESurvivalItem>(SurvivalEquipment::Definition(Tracked).Output);
      const float W=FMath::Min(390.f,Canvas->SizeX*.45f);
      const auto* Inv=Character.Inventory.Get();
 -    const TCHAR* State=Inv->CanCraft(Tracked)?TEXT("READY"):!Inv->GetStory().AllowsRecipe(Tracked)?TEXT("LOCKED"):
-+    const TCHAR* State=Inv->CanCraft(Tracked)?TEXT("GOTOWE"):!Inv->GetStory().AllowsRecipe(Tracked)?TEXT("ZABLOKOWANE"):
-         Inv->HasIngredients(Tracked)?TEXT("NO ROOM"):TEXT("GATHER");
+-        Inv->HasIngredients(Tracked)?TEXT("NO ROOM"):TEXT("GATHER");
 -    DrawRect(FLinearColor(.034f,.023f,.015f,.92f),22,174,W,59);
 -    DrawText(FString::Printf(TEXT("%s    %s"),State,*USurvivalInventoryComponent::ItemName(Type)),FLinearColor(1,.8f,.42f),31,181);
-+    LedgerBox(FLinearColor(.034f,.023f,.015f,.92f),22,174,W,59);
-+    LedgerText(FString::Printf(TEXT("%s    %s"),State,*USurvivalInventoryComponent::ItemName(Type)),FLinearColor(1,.8f,.42f),31,181);
++    const TCHAR* State=Inv->CanCraft(Tracked)?TEXT("GOTOWE"):!Inv->GetStory().AllowsRecipe(Tracked)?TEXT("ZABLOKOWANE"):
++        Inv->HasIngredients(Tracked)?TEXT("BRAK MIEJSCA"):TEXT("ZBIERAJ");
++    LedgerBox(FLinearColor(.034f,.023f,.015f,.92f),22,195,W,59);
++    LedgerText(FString::Printf(TEXT("%s    %s"),State,*USurvivalInventoryComponent::ItemName(Type)),FLinearColor(1,.8f,.42f),31,202);
      const FString Cost=Ingredients(Character,Tracked);
 -    DrawText(Cost,FLinearColor::White,31,205,nullptr,FMath::Min(.97f,(W-20)/(Cost.Len()*7.f+1)));
-+    LedgerText(Cost,FLinearColor::White,31,205,nullptr,FMath::Min(.97f,(W-20)/(Cost.Len()*7.f+1)));
++    LedgerText(Cost,FLinearColor::White,31,226,nullptr,FMath::Min(.97f,(W-20)/(Cost.Len()*7.f+1)));
  }
  
  /** Recipe state and costs share the same source as the click transaction. */
-@@ -707,9 +735,9 @@ void ASurvivalHUD::DrawRecipes(const ASurvivalCharacter& Character,float Scale)
+@@ -707,9 +737,9 @@ void ASurvivalHUD::DrawRecipes(const ASurvivalCharacter& Character,float Scale)
  {
      const auto* Inv=Character.Inventory.Get();
      const FLinearColor Gold(.98f,.78f,.42f),Mint(.53f,.94f,.66f),Muted(.8f,.76f,.69f);
@@ -582,7 +734,7 @@ index bed55df..a09c852 100644
      for(int32 I=0;I<SurvivalEquipment::PageRows(CraftPage);++I) {
          const int32 ID=SurvivalEquipment::RecipeAtRow(CraftPage,I);
          const auto Type=static_cast<ESurvivalItem>(SurvivalEquipment::Definition(ID).Output);
-@@ -717,16 +745,16 @@ void ASurvivalHUD::DrawRecipes(const ASurvivalCharacter& Character,float Scale)
+@@ -717,16 +747,16 @@ void ASurvivalHUD::DrawRecipes(const ASurvivalCharacter& Character,float Scale)
          const bool Learn=Inv->GetStory().CanLearnRecipe(ID);
          const int32 Limit=Inv->CraftLimit(ID);
          const float Row=CraftY+I*CraftH,Icon=FMath::Min(38.f,CraftH-10),TX=CraftX+Icon+13;
@@ -593,7 +745,7 @@ index bed55df..a09c852 100644
          if(auto* Image=GetItemIcon(static_cast<int32>(Type))) DrawTexture(Image,CraftX+7,Row+4,Icon,Icon,0,0,1,1,FLinearColor::White);
 -        const FString Action=Limit?FString::Printf(TEXT("Max %d"),Limit):!Known?(Learn?TEXT("RMB Learn"):TEXT("Quest")):
 -            Inv->HasIngredients(ID)?TEXT("No room"):TEXT("Missing");
-+        const FString Action=Limit?FString::Printf(TEXT("Max %d"),Limit):!Known?(Learn?TEXT("PPM Ucz"):TEXT("Zadanie")):
++        const FString Action=Limit?FString::Printf(TEXT("Max %d"),Limit):!Known?(Learn?TEXT("PPM Nauka"):TEXT("Zadanie")):
 +            Inv->HasIngredients(ID)?TEXT("Brak miejsc"):TEXT("Braki");
          const FString Title=USurvivalInventoryComponent::ItemName(Type);
 -        DrawText(Title,FLinearColor::White,TX,Row+3,nullptr,FMath::Min(Scale,(CraftW-Icon-22-75*Scale)/(Title.Len()*7.f+1)));
@@ -607,7 +759,7 @@ index bed55df..a09c852 100644
      }
  }
  
-@@ -741,13 +769,13 @@ int32 ASurvivalHUD::StyleAt(float X,float Y) const
+@@ -741,13 +771,13 @@ int32 ASurvivalHUD::StyleAt(float X,float Y) const
  /** Scale a two-column profile editor to the available viewport. */
  void ASurvivalHUD::DrawStyle(const ASurvivalCharacter& Character)
  {
@@ -625,7 +777,7 @@ index bed55df..a09c852 100644
      PreviewX=X+20*S; PreviewY=Y+60*S; PreviewW=420*S; PreviewH=525*S;
      if(auto* Image=Character.GetPreviewTexture())
          DrawTexture(Image,PreviewX,PreviewY,PreviewW,PreviewH,0,0,1,1,FLinearColor::White);
-@@ -758,24 +786,24 @@ void ASurvivalHUD::DrawStyle(const ASurvivalCharacter& Character)
+@@ -758,24 +788,24 @@ void ASurvivalHUD::DrawStyle(const ASurvivalCharacter& Character)
          const int32 N=A.Value[I];
          FString Choice=FString::Printf(TEXT("%d / %d"),N+1,SurvivalAvatar::Options[I]);
          if(I>=SurvivalAvatar::Proportion) Choice=FString::Printf(TEXT("%+d"),N-4);
@@ -644,7 +796,7 @@ index bed55df..a09c852 100644
 -        DrawText(UTF8_TO_TCHAR(SurvivalAvatar::Labels[I]),FLinearColor::White,StyleX+40*S,Top+4*S,nullptr,1.08f*S);
 -        DrawText(Choice,Gold,StyleX+275*S,Top+4*S,nullptr,1.08f*S);
 -        DrawText(TEXT(">"),Gold,StyleX+399*S,Top+4*S,nullptr,1.12f*S);
-+        LedgerBox(Character.AvatarRow()==I?FLinearColor(.3f,.18f,.066f):FLinearColor(.075f,.058f,.044f),StyleX,Top,StyleW,StyleH-2*S);
++        LedgerBox(OverCell(StyleX,Top,StyleW,StyleH)?FLinearColor(.052f,.201f,.148f):Character.AvatarRow()==I?FLinearColor(.3f,.18f,.066f):FLinearColor(.075f,.058f,.044f),StyleX,Top,StyleW,StyleH-2*S);
 +        LedgerText(TEXT("<"),Gold,StyleX+10*S,Top+4*S,nullptr,1.12f*S);
 +        LedgerText(UTF8_TO_TCHAR(SurvivalAvatar::Labels[I]),FLinearColor::White,StyleX+40*S,Top+4*S,nullptr,1.08f*S);
 +        LedgerText(Choice,Gold,StyleX+275*S,Top+4*S,nullptr,1.08f*S);
@@ -662,7 +814,7 @@ index bed55df..a09c852 100644
  }
  
  /** Text stays readable against both the sky and a dark monster silhouette. */
-@@ -784,9 +812,9 @@ void ASurvivalHUD::DrawDuelPoint(const FString& Label,FLinearColor Tint,float X,
+@@ -784,9 +814,9 @@ void ASurvivalHUD::DrawDuelPoint(const FString& Label,FLinearColor Tint,float X,
      float W=0,H=0;
      GetTextSize(Label,W,H,nullptr,1.45f);
      const float Left=X-W*.5f;
@@ -674,7 +826,7 @@ index bed55df..a09c852 100644
  }
  
  /** Keep the center free for aiming. Hostile and friendly events use separate lanes. */
-@@ -800,22 +828,22 @@ void ASurvivalHUD::DrawDuel(const ASurvivalCharacter& Hero)
+@@ -800,22 +830,22 @@ void ASurvivalHUD::DrawDuel(const ASurvivalCharacter& Hero)
          const auto& Brain=Target->Brain;
          const int32 Maximum=Brain.profile().HP;
          const float Fraction=FMath::Clamp(Brain.Health/Maximum,0.f,1.f);
@@ -707,7 +859,7 @@ index bed55df..a09c852 100644
      }
      // Separate the defenders' results from the player's own guard feedback.
      for(int32 I:Hero.WildGroup.ids)if(I>=DzEco::Population){
-@@ -913,6 +941,62 @@ bool ASurvivalHUD::LoadSkillAtlas()
+@@ -913,6 +943,62 @@ bool ASurvivalHUD::LoadSkillAtlas()
      return true;
  }
  
@@ -908,3 +1060,146 @@ index e11d48c..0ae6b75 100644
          default:return TEXT("-");
      }
  }
+diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalStoryModel.h b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalStoryModel.h
+index 6e338dc..43ddcbd 100644
+--- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalStoryModel.h
++++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalStoryModel.h
+@@ -57,33 +57,33 @@ namespace SurvivalStory
+     inline const char* Title(Stage Step)
+     {
+         switch(Step) {
+-            case Stage::MeetMentor:return "A stranger in the valley";
+-            case Stage::Gather:return "Gifts of the forest";
+-            case Stage::CraftRope:return "First lesson: rope";
+-            case Stage::CraftCap:return "A cap of your own";
+-            case Stage::EquipCap:return "Ready for the road";
+-            case Stage::BuildFloor:return "A place to call home";
+-            case Stage::Report:return "Return to the mentor";
+-            case Stage::Complete:return "Chapter I complete";
+-            case Stage::LearnHammer:return "The craft of stone";
+-            case Stage::CraftHammer:return "A tool of your own";
+-            case Stage::EquipHammer:return "Ready to work";
+-            case Stage::BuildWorkshop:return "A place for craftsmen";
+-            case Stage::ReportWorkshop:return "Return to the mentor";
+-            case Stage::ChapterTwoComplete:return "Chapter II complete";
+-            case Stage::PrepareStorage:return "A common storehouse";
+-            case Stage::DepositWood:return "Share the timber";
+-            case Stage::QueueBoards:return "The first work order";
+-            case Stage::PrepareHousing:return "A home for a resident";
+-            case Stage::RecruitResident:return "A new neighbour";
+-            case Stage::AssignResident:return "Everyone has a role";
+-            case Stage::PrepareMarket:return "A place to trade";
+-            case Stage::SellBoards:return "Earn your first coins";
+-            case Stage::BuyFood:return "Trade for provisions";
+-            case Stage::ExpeditionOre:return "Beyond the clearing";
+-            case Stage::ReportSettlement:return "Return to the mentor";
+-            case Stage::ChapterThreeComplete:return "Chapter III complete";
+-            default:return "Unknown objective";
++            case Stage::MeetMentor:return "Nieznajomy w dolinie";
++            case Stage::Gather:return "Dary lasu";
++            case Stage::CraftRope:return "Pierwsza lina";
++            case Stage::CraftCap:return "Własna czapka";
++            case Stage::EquipCap:return "W drogę";
++            case Stage::BuildFloor:return "Pierwsze schronienie";
++            case Stage::Report:return "Powrót do mentora";
++            case Stage::Complete:return "Koniec rozdziału I";
++            case Stage::LearnHammer:return "Tajemnice kamienia";
++            case Stage::CraftHammer:return "Własny młot";
++            case Stage::EquipHammer:return "Do pracy";
++            case Stage::BuildWorkshop:return "Miejsce dla rzemieślników";
++            case Stage::ReportWorkshop:return "Powrót do mentora";
++            case Stage::ChapterTwoComplete:return "Koniec rozdziału II";
++            case Stage::PrepareStorage:return "Wspólny magazyn";
++            case Stage::DepositWood:return "Podziel się drewnem";
++            case Stage::QueueBoards:return "Pierwsze zlecenie";
++            case Stage::PrepareHousing:return "Dom dla osadnika";
++            case Stage::RecruitResident:return "Nowy sąsiad";
++            case Stage::AssignResident:return "Każdy ma zadanie";
++            case Stage::PrepareMarket:return "Plac targowy";
++            case Stage::SellBoards:return "Pierwsze monety";
++            case Stage::BuyFood:return "Zapasy";
++            case Stage::ExpeditionOre:return "Za polaną";
++            case Stage::ReportSettlement:return "Powrót do mentora";
++            case Stage::ChapterThreeComplete:return "Koniec rozdziału III";
++            default:return "Nieznany cel";
+         }
+     }
+ 
+@@ -91,32 +91,32 @@ namespace SurvivalStory
+     inline const char* Objective(Stage Step)
+     {
+         switch(Step) {
+-            case Stage::MeetMentor:return "Find the mentor and press E.";
+-            case Stage::Gather:return "Collect and carry 6 wood and 6 bark.";
+-            case Stage::CraftRope:return "I: craft one rope (2 bark).";
+-            case Stage::CraftCap:return "Craft a cap (2 bark + rope).";
+-            case Stage::EquipCap:return "Select the cap, press F to wear it.";
+-            case Stage::BuildFloor:return "B: place a wood floor (3 wood).";
+-            case Stage::Report:return "Return to the mentor and press E.";
+-            case Stage::Complete:return "Talk to the mentor to begin Chapter II.";
+-            case Stage::LearnHammer:return "I: page 3, right-click Stone hammer.";
+-            case Stage::CraftHammer:return "Craft a hammer (2 stone, branch, rope).";
+-            case Stage::EquipHammer:return "Equip your hammer in Utility (F).";
+-            case Stage::BuildWorkshop:return "B/C: Workshop (8 wood, 4 stone).";
+-            case Stage::ReportWorkshop:return "Return to the mentor and press E.";
+-            case Stage::ChapterTwoComplete:return "Talk to the mentor to begin Chapter III.";
+-            case Stage::PrepareStorage:return "B/C: Storage (7 wood, 2 stone).";
+-            case Stage::DepositWood:return "F2: deposit one wood into storage.";
+-            case Stage::QueueBoards:return "F2: choose Workshop, F7 to queue.";
+-            case Stage::PrepareHousing:return "B/C: Bed (3 wood, 2 bark).";
+-            case Stage::RecruitResident:return "F2: recruit (4 stored food); wait 30s.";
+-            case Stage::AssignResident:return "Build well or field; F2: assign matching Task.";
+-            case Stage::PrepareMarket:return "B/C: Market (5 wood, 2 stone).";
+-            case Stage::SellBoards:return "F2: sell boards until you have 3 coins.";
+-            case Stage::BuyFood:return "F2: buy food for 3 coins.";
+-            case Stage::ExpeditionOre:return "Explore: carry 2 iron or 2 copper ore.";
+-            case Stage::ReportSettlement:return "Return to the mentor and press E.";
+-            case Stage::ChapterThreeComplete:return "Settlement lesson complete. Explore freely.";
++            case Stage::MeetMentor:return "Znajdź mentora i naciśnij E.";
++            case Stage::Gather:return "Zbierz 6 sztuk drewna i 6 kory.";
++            case Stage::CraftRope:return "I   Wytwórz linę z 2 kawałków kory.";
++            case Stage::CraftCap:return "Uszyj czapkę z 2 kawałków kory i liny.";
++            case Stage::EquipCap:return "Wybierz czapkę i załóż ją klawiszem F.";
++            case Stage::BuildFloor:return "B   Postaw podłogę z 3 sztuk drewna.";
++            case Stage::Report:return "Wróć do mentora i naciśnij E.";
++            case Stage::Complete:return "Rozpocznij rozdział II u mentora.";
++            case Stage::LearnHammer:return "I   Na stronie 3 kliknij młot PPM.";
++            case Stage::CraftHammer:return "Wytwórz młot z 2 kamieni, gałęzi i liny.";
++            case Stage::EquipHammer:return "F   Wyposaż młot jako narzędzie.";
++            case Stage::BuildWorkshop:return "B/C   Warsztat (8 drewna, 4 kamienie).";
++            case Stage::ReportWorkshop:return "Wróć do mentora i naciśnij E.";
++            case Stage::ChapterTwoComplete:return "Rozpocznij rozdział III u mentora.";
++            case Stage::PrepareStorage:return "B/C   Magazyn (7 drewna, 2 kamienie).";
++            case Stage::DepositWood:return "F2   Złóż w magazynie 1 sztukę drewna.";
++            case Stage::QueueBoards:return "F2   Wybierz warsztat. F7 zleca pracę.";
++            case Stage::PrepareHousing:return "B/C   Łóżko (3 drewna, 2 kory).";
++            case Stage::RecruitResident:return "F2   Werbuj za 4 racje. Poczekaj 30 s.";
++            case Stage::AssignResident:return "Zbuduj studnię lub pole i zleć pracę (F2).";
++            case Stage::PrepareMarket:return "B/C   Targ (5 drewna, 2 kamienie).";
++            case Stage::SellBoards:return "F2   Sprzedaj deski za 3 monety.";
++            case Stage::BuyFood:return "F2   Kup jedzenie za 3 monety.";
++            case Stage::ExpeditionOre:return "Zdobądź 2 rudy żelaza lub miedzi.";
++            case Stage::ReportSettlement:return "Wróć do mentora i naciśnij E.";
++            case Stage::ChapterThreeComplete:return "Osada gotowa. Wyrusz w świat.";
+             default:return "";
+         }
+     }
+@@ -159,12 +159,12 @@ namespace SurvivalStory
+     inline const char* SkillName(Skill Type)
+     {
+         switch(Type) {
+-            case Skill::Gathering:return "Gathering";
+-            case Skill::FiberCraft:return "Fiber crafting";
+-            case Skill::Tailoring:return "Tailoring";
+-            case Skill::Construction:return "Construction";
+-            case Skill::AdvancedCraft:return "Advanced crafting";
+-            default:return "Unavailable";
++            case Skill::Gathering:return "Zbieractwo";
++            case Skill::FiberCraft:return "Plecionkarstwo";
++            case Skill::Tailoring:return "Krawiectwo";
++            case Skill::Construction:return "Budownictwo";
++            case Skill::AdvancedCraft:return "Zaawansowane rzemiosło";
++            default:return "Niedostępne";
+         }
+     }
+ 
