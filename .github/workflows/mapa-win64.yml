@@ -1,0 +1,46 @@
+name: DZ mapa Win64 - isolated test
+on:
+  push:
+    branches: [codex/dz-mapa-857a]
+    paths: [.github/workflows/mapa-win64.yml]
+permissions: {}
+jobs:
+  test:
+    if: github.repository == 'sliferek2-cmyk/dzikieziemie-build' && github.actor == 'sliferek2-cmyk'
+    runs-on: [self-hosted, Windows, X64, ue59]
+    concurrency: dz-win64-local
+    timeout-minutes: 120
+    steps:
+      - name: Fetch this test from the build repository and run it without installing
+        id: test_map
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:GIT_TERMINAL_PROMPT = '0'
+          $work = Join-Path $env:RUNNER_TEMP "map-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          New-Item -ItemType Directory -Path $work | Out-Null
+          git -C $work init -q
+          if ($LASTEXITCODE) {throw 'Cannot prepare transfer'}
+          git -C $work fetch -q --no-tags --depth=1 https://github.com/sliferek2-cmyk/dzikieziemie-build.git $env:GITHUB_SHA
+          if ($LASTEXITCODE) {throw 'Cannot fetch the test revision'}
+          if ((git -C $work rev-parse FETCH_HEAD) -ne $env:GITHUB_SHA) {throw 'Revision mismatch'}
+          git -C $work -c core.autocrlf=false checkout -q FETCH_HEAD -- MapaWin64.py 01-Mapa-po-FieldMouse.patch
+          if ($LASTEXITCODE) {throw 'The script or patch is missing'}
+          $test = Join-Path $work 'MapaWin64.py'
+          $text = [IO.File]::ReadAllText($test).Replace("`r`n", "`n")
+          $digest = [Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($text))
+          if ([BitConverter]::ToString($digest).Replace('-', '') -ne '5ed3a0ad0c6820e61cfb1808d2a01dbb7201fd9b8ca5054364d3f3cedccef76b') {throw 'Unexpected test script'}
+          $python = 'D:\EPIC\UE_5.9\Engine\Binaries\ThirdParty\Python3\Win64\python.exe'
+          if (!(Test-Path -LiteralPath $python)) {$python = 'python.exe'}
+          & $python -B $test
+          if ($LASTEXITCODE) {throw 'Test failed. See the local log in the new map directory.'}
+          $report = Join-Path $work 'Mapa-wyniki.zip'
+          if (!(Test-Path -LiteralPath $report -PathType Leaf)) {throw 'Missing QA report'}
+          "report=$report" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+      - name: Keep the six gameplay captures and their version
+        uses: actions/upload-artifact@v4
+        with:
+          name: DZ-Mapa-Win64
+          path: ${{ steps.test_map.outputs.report }}
+          if-no-files-found: error
+          retention-days: 7
