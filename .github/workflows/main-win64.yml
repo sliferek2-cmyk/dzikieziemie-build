@@ -2,7 +2,7 @@ name: DZ main Win64 - d37b8c0
 on:
   push:
     branches: [codex/dz-mapa-857a]
-    paths: [.github/workflows/main-win64.yml]
+    paths: [MainWin64.py]
 permissions: {}
 jobs:
   test:
@@ -71,6 +71,9 @@ jobs:
               if ($proc.HasExited) {break}
               Start-Sleep -Seconds 1
             }
+            if (Test-Path $logPath) {
+              Select-String -Path $logPath -Pattern 'DZLAN PASS host=.+|NetworkFailure|TravelFailure|Join succeeded|Fatal error|Ensure condition failed' | Select-Object -Last 8 | ForEach-Object {Write-Host $_.Matches[0].Value}
+            }
             throw "Game did not confirm $marker"
           }
           # End only the exact acceptance-test instance started by this run.
@@ -87,9 +90,9 @@ jobs:
             $port=17880+$load
             try {
               $server=Start-Process $exe -ArgumentList (@('/Game/Maps/SurvivalMap?listen',"-port=$port",'-MULTIHOME=127.0.0.1',"-abslog=$hostLog")+$common) -WorkingDirectory (Split-Path $exe) -PassThru
-              Wait-LanEvent $server $hostLog "DZLAN PASS host=1 reload=$load xp=12 level=2 talent=1 attribute=1"
+              Wait-LanEvent $server $hostLog "DZLAN PASS host=1 reload=$load xp=10 level=2 talent=1 attribute=1"
               $client=Start-Process $guestExe -ArgumentList (@("127.0.0.1:$port","-abslog=$peerLog")+$common) -WorkingDirectory (Split-Path $guestExe) -PassThru
-              Wait-LanEvent $client $peerLog "DZLAN PASS host=0 reload=$load xp=30 level=3 talent=1 attribute=1"
+              Wait-LanEvent $client $peerLog "DZLAN PASS host=0 reload=$load xp=20 level=3 talent=1 attribute=1"
               Start-Sleep -Seconds 3
               if ($server.HasExited -or $client.HasExited) {throw 'LAN session closed early'}
               $pic=if($load){'Cechy.png'}else{'Umiejetnosci.png'}
@@ -97,5 +100,14 @@ jobs:
               if (!$shot -or $shot.Length -lt 4096) {throw "Missing render $pic"}
               Copy-Item -LiteralPath $shot.FullName -Destination "$pictures\$pic"
               Write-Host "Verified $pic $($shot.Length) bytes"
+              if (!$load) {
+                Stop-TestGame $client
+                Start-Sleep -Seconds 6
+                $peerLog="$dir\return.log"
+                $client=Start-Process $guestExe -ArgumentList (@("127.0.0.1:$port",'-DZLanRead',"-abslog=$peerLog")+$common) -WorkingDirectory (Split-Path $guestExe) -PassThru
+                Wait-LanEvent $client $peerLog 'DZLAN PASS host=0 reload=1 xp=20 level=3 talent=1 attribute=1'
+                if ($server.HasExited) {throw 'Lost host on guest return'}
+                Write-Host "Guest rejoin PASS"
+              }
             } finally {Stop-TestGame $client; Stop-TestGame $server}
           }

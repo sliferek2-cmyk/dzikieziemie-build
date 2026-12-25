@@ -1,0 +1,129 @@
+name: DZ main d37b8c0 - ride and wind
+on:
+  push:
+    branches: [codex/dz-mapa-857a]
+    paths: [.github/workflows/replay-main.yml]
+permissions: {}
+jobs:
+  replay:
+    if: github.repository == 'sliferek2-cmyk/dzikieziemie-build' && github.actor == 'sliferek2-cmyk'
+    runs-on: [self-hosted, Windows, X64, ue59]
+    concurrency: dz-win64-local
+    timeout-minutes: 15
+    steps:
+      - name: Run two packaged replays on the tested main build
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $python='D:\EPIC\UE_5.9\Engine\Binaries\ThirdParty\Python3\Win64\python.exe'
+          if (!(Test-Path -LiteralPath $python)) {$python = 'python.exe'}
+          @'
+          from pathlib import Path
+          import os, subprocess, shutil, tempfile, re, stat
+          root = Path(r'D:\DZBuilds')
+          folder = root / 'main-pkprvwrb'
+          src = folder / 'src'
+          game = folder / 'build/Windows'
+          for part in (root,folder,src,folder/'build',game):
+              if part.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                  raise RuntimeError('Unexpected linked path')
+          def readgit(*args):
+              return subprocess.check_output(['git','-C',str(src),*args],text=True).strip()
+          if readgit('rev-parse','HEAD') != 'd37b8c0c52145b767e952cdec1d9b02ce1737d0f' or readgit('diff','HEAD','--name-only','--','unreal/SurvivalStarter/tests'):
+              raise RuntimeError('Unexpected source or modified test')
+          work = Path(tempfile.mkdtemp(prefix='ride-',dir=root))
+          target = work/'Windows'
+          shutil.copytree(game,target,ignore=shutil.ignore_patterns('Saved'))
+          exe = target/'SurvivalStarter/Binaries/Win64/SurvivalStarter.exe'
+          tests = src/'unreal/SurvivalStarter/tests/portable'
+          import sys
+          failures=[]
+          for kind,flag,var,test in [('ride',[],'DZ_RIDE_LOG','test_forest_view.ForestViewTest.test_mounted_replay'),
+                                     ('wind',['-Dolina1000'],'DZ_TREE_LOG','test_tree_wind.WindTests.test_replay')]:
+              log = work/(kind+'.log')
+              subprocess.run([str(exe),'/Game/Maps/SurvivalMap','-DZCheck','-RenderOffscreen','-dx11','-ResX=1600','-ResY=900',
+                  '-windowed','-nosound','-unattended','-NoSplash','-NoVSync','-NoScreenMessages','-UseFixedTimeStep',
+                  '-fps=30','-benchmark','-benchmarkseconds=22','-abslog='+str(log),*flag],cwd=exe.parent,check=True,timeout=300)
+              data=log.read_text(encoding='utf-8',errors='replace')
+              print(kind, re.findall(r'ForestView active=\d+ slots=\d+ masks=\d+|DZCheck (?:103|276|620) mount=\d+ mesh=\d+ speed=[\d.]+|TreeIK groups=\d+ crowns=\d+ quality=\d+ radius=[\d.]+ gust=[\d.]+',data)[:14],flush=True)
+              check=subprocess.run([sys.executable,'-B','-m','unittest','-v',test],cwd=tests,env=dict(os.environ,**{var:str(log)}),capture_output=True,text=True,errors='replace')
+              if check.returncode or 'skipped' in check.stderr or 'Ran 1 test' not in check.stderr:
+                  failures.append(kind)
+                  print([line[:120] for line in check.stderr.splitlines() if line.startswith(('AssertionError','ImportError','ModuleNotFoundError','AttributeError','ERROR:','FAIL:'))])
+              else:
+                  print('PASS',test,flush=True)
+          if failures: raise RuntimeError('Replay failed: '+str(failures))
+          '@ | & $python -B -
+          if ($LASTEXITCODE) {throw 'Replay checks failed'}
+      - name: Verify LAN host and guest after restart on loopback
+        if: always() && !cancelled()
+        shell: powershell
+        env:
+          CHECK_DIR: D:\DZBuilds\main-pkprvwrb
+        run: |
+          $ErrorActionPreference='Stop'
+          $dir=$env:CHECK_DIR
+          if (!$dir -or (Split-Path -Parent $dir) -ne 'D:\DZBuilds' -or (Split-Path -Leaf $dir) -notlike 'main-*') {throw 'Missing QA directory'}
+          if ((git -C "$dir\src" rev-parse HEAD) -ne 'd37b8c0c52145b767e952cdec1d9b02ce1737d0f') {throw 'Wrong game revision'}
+          Select-String -Path "$dir\server-0.log" -Pattern 'DZLAN PASS host=.+|NetworkFailure|TravelFailure|Fatal error|Ensure condition failed' | Select-Object -Last 3 | ForEach-Object {Write-Host "Original host:" $_.Matches[0].Value}
+          $source="$dir\build\Windows"
+          $dir="D:\DZBuilds\main-lan-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          New-Item -ItemType Directory -Path "$dir\build" -ErrorAction Stop | Out-Null
+          Copy-Item -LiteralPath $source -Destination "$dir\build\Windows" -Recurse
+          $delivery=$dir
+          $game="$dir\build\Windows"
+          $exe="$game\SurvivalStarter\Binaries\Win64\SurvivalStarter.exe"
+          if (Test-Path "$game\SurvivalStarter\Saved") {Move-Item -LiteralPath "$game\SurvivalStarter\Saved" -Destination "$dir\SoloQA"}
+          # Launch separate game processes on loopback. Keep the two save directories isolated.
+          $guestDir="$dir\Guest"
+          Copy-Item -LiteralPath $game -Destination $guestDir -Recurse
+          $guestExe="$guestDir\SurvivalStarter\Binaries\Win64\SurvivalStarter.exe"
+          $pictures="$delivery\Screens"
+          New-Item -ItemType Directory -Path $pictures | Out-Null
+          # Fail with a limited diagnostic summary, never publish user logs.
+          function Wait-LanEvent($proc,$logPath,$marker) {
+            for($i=0;$i -lt 100;$i++){
+              if ((Test-Path $logPath) -and (Select-String -LiteralPath $logPath -SimpleMatch $marker -Quiet)) {Write-Host $marker;return}
+              if ($proc.HasExited) {break}
+              Start-Sleep -Seconds 1
+            }
+            if (Test-Path $logPath) {
+              Select-String -Path $logPath -Pattern 'DZLAN PASS host=.+|NetworkFailure|TravelFailure|Join succeeded|Fatal error|Ensure condition failed' | Select-Object -Last 8 | ForEach-Object {Write-Host $_.Matches[0].Value}
+            }
+            throw "Game did not confirm $marker"
+          }
+          # End only the exact acceptance-test instance started by this run.
+          function Stop-TestGame($proc) {
+            if ($proc -and !$proc.HasExited) {$proc.Kill(); $null=$proc.WaitForExit(20000)}
+          }
+          foreach ($load in 0,1) {
+            $server=$null
+            $client=$null
+            $common=@('-DZLanQA','-dx11','-RenderOffscreen','-unattended','-nosound','-windowed','-ResX=1600','-ResY=900','-NoSteam','-FORCELOGFLUSH','-ExecCmds="t.MaxFPS 30"')
+            if ($load) {$common+='-DZLanRead'}
+            $hostLog="$dir\server-$load.log"
+            $peerLog="$dir\guest-$load.log"
+            $port=17880+$load
+            try {
+              $server=Start-Process $exe -ArgumentList (@('/Game/Maps/SurvivalMap?listen',"-port=$port",'-MULTIHOME=127.0.0.1',"-abslog=$hostLog")+$common) -WorkingDirectory (Split-Path $exe) -PassThru
+              Wait-LanEvent $server $hostLog "DZLAN PASS host=1 reload=$load xp=10 level=2 talent=1 attribute=1"
+              $client=Start-Process $guestExe -ArgumentList (@("127.0.0.1:$port","-abslog=$peerLog")+$common) -WorkingDirectory (Split-Path $guestExe) -PassThru
+              Wait-LanEvent $client $peerLog "DZLAN PASS host=0 reload=$load xp=20 level=3 talent=1 attribute=1"
+              Start-Sleep -Seconds 3
+              if ($server.HasExited -or $client.HasExited) {throw 'LAN session closed early'}
+              $pic=if($load){'Cechy.png'}else{'Umiejetnosci.png'}
+              $shot=Get-ChildItem "$game\SurvivalStarter\Saved" -Recurse -File -Filter $pic | Select-Object -First 1
+              if (!$shot -or $shot.Length -lt 4096) {throw "Missing render $pic"}
+              Copy-Item -LiteralPath $shot.FullName -Destination "$pictures\$pic"
+              Write-Host "Verified $pic $($shot.Length) bytes"
+              if (!$load) {
+                Stop-TestGame $client
+                Start-Sleep -Seconds 6
+                $peerLog="$dir\return.log"
+                $client=Start-Process $guestExe -ArgumentList (@("127.0.0.1:$port",'-DZLanRead',"-abslog=$peerLog")+$common) -WorkingDirectory (Split-Path $guestExe) -PassThru
+                Wait-LanEvent $client $peerLog 'DZLAN PASS host=0 reload=1 xp=20 level=3 talent=1 attribute=1'
+                if ($server.HasExited) {throw 'Lost host on guest return'}
+                Write-Host "Guest rejoin PASS"
+              }
+            } finally {Stop-TestGame $client; Stop-TestGame $server}
+          }
