@@ -1,0 +1,194 @@
+name: DZ Win64 - arena, valley and LAN
+on:
+  push:
+    branches: [codex/dz-mapa-857a]
+    paths: [.github/workflows/walka-win64.yml]
+permissions: {}
+jobs:
+  test:
+    if: github.repository == 'sliferek2-cmyk/dzikieziemie-build' && github.actor == 'sliferek2-cmyk'
+    runs-on: [self-hosted, Windows, X64, ue59]
+    concurrency: dz-win64-local
+    timeout-minutes: 60
+    steps:
+      - name: Verify test harness for the previous Win64 build
+        id: prep
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:GIT_TERMINAL_PROMPT = '0'
+          $work = Join-Path $env:RUNNER_TEMP "combat-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          New-Item -ItemType Directory -Path $work | Out-Null
+          git -C $work init -q
+          if ($LASTEXITCODE) {throw 'Cannot prepare transfer'}
+          git -C $work fetch -q --no-tags --depth=1 https://github.com/sliferek2-cmyk/dzikieziemie-build.git $env:GITHUB_SHA
+          if ($LASTEXITCODE) {throw 'Cannot fetch the test revision'}
+          if ((git -C $work rev-parse FETCH_HEAD) -ne $env:GITHUB_SHA) {throw 'Revision mismatch'}
+          git -C $work -c core.autocrlf=false checkout -q FETCH_HEAD -- CombatWin64.py test_combat.py
+          if ($LASTEXITCODE) {throw 'The script or patch is missing'}
+          $test = Join-Path $work 'CombatWin64.py'
+          $text = [IO.File]::ReadAllText($test).Replace("`r`n", "`n")
+          $digest = [Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($text))
+          if ([BitConverter]::ToString($digest).Replace('-', '') -ne '28aafaaaa8201524b0e6b9612f7bcc78f484acdf22be0d169bcc3bcab8c6b212') {throw 'Unexpected test script'}
+          $python = 'D:\EPIC\UE_5.9\Engine\Binaries\ThirdParty\Python3\Win64\python.exe'
+          if (!(Test-Path -LiteralPath $python)) {$python = 'python.exe'}
+          $base = "D:\DZBuilds\proof-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          if ((Get-Item 'D:\DZBuilds').Attributes -band 1024) {throw 'Linked root'}
+          New-Item -ItemType Directory -Path $base | Out-Null
+          "DZ_TEST=$test" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+          "DZ_QA=$base" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+          "DZ_PY=$python" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+          "base=$base" | Out-File $env:GITHUB_OUTPUT -Encoding utf8 -Append
+      - name: Continuous 1v3 fight with armour and stereo audio
+        id: valley
+        if: ${{ !cancelled() && steps.prep.outcome == 'success' }}
+        shell: powershell
+        run: |
+          & $env:DZ_PY -B $env:DZ_TEST valley $env:DZ_QA
+          $status = $LASTEXITCODE
+          $capture = Join-Path $env:DZ_QA 'valley'
+          # Windows JPEG viewing copies. The original UE PNGs remain on D.
+          Add-Type -AssemblyName System.Drawing
+          $jpg = [Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object MimeType -eq 'image/jpeg'
+          $opt = [Drawing.Imaging.EncoderParameters]::new(1)
+          $opt.Param[0] = [Drawing.Imaging.EncoderParameter]::new([Drawing.Imaging.Encoder]::Quality,[long]89)
+          $n = 0
+          foreach ($src in (Get-ChildItem -LiteralPath $capture -File -Filter '*.png' | Sort-Object Name)) {
+            $part = Join-Path $capture ('part' + [Math]::Floor($n/300))
+            if ($n % 300 -eq 0) {New-Item -ItemType Directory -Path $part | Out-Null}
+            $img = [Drawing.Image]::FromFile($src.FullName)
+            try {$img.Save((Join-Path $part ($src.BaseName+'.jpg')),$jpg,$opt)} finally {$img.Dispose()}
+            $n++
+            if ($n % 300 -eq 1) {"part$([Math]::Floor($n/300))=yes" | Out-File $env:GITHUB_OUTPUT -Encoding utf8 -Append}
+          }
+          $opt.Dispose()
+          Write-Host "Exported $n frames"
+          if ($status) {throw 'Failed valley test'}
+      - name: Save valley
+        if: ${{ !cancelled() && steps.prep.outcome == 'success' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: DZ-valley
+          retention-days: 7
+          if-no-files-found: warn
+          compression-level: 1
+          path: |
+            ${{ steps.prep.outputs.base }}/valley/*.json
+            ${{ steps.prep.outputs.base }}/valley/part0/*.jpg
+            ${{ steps.prep.outputs.base }}/valley/OrcVoices.pcm
+      - name: Save valley1
+        if: ${{ !cancelled() && steps.prep.outcome == 'success' && steps.valley.outputs.part1 == 'yes' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: DZ-valley1
+          retention-days: 7
+          if-no-files-found: warn
+          compression-level: 1
+          path: |
+            ${{ steps.prep.outputs.base }}/valley/part1/*.jpg
+      - name: Save valley2
+        if: ${{ !cancelled() && steps.prep.outcome == 'success' && steps.valley.outputs.part2 == 'yes' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: DZ-valley2
+          retention-days: 7
+          if-no-files-found: warn
+          compression-level: 1
+          path: |
+            ${{ steps.prep.outputs.base }}/valley/part2/*.jpg
+      - name: Save valley3
+        if: ${{ !cancelled() && steps.prep.outcome == 'success' && steps.valley.outputs.part3 == 'yes' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: DZ-valley3
+          retention-days: 7
+          if-no-files-found: warn
+          compression-level: 1
+          path: |
+            ${{ steps.prep.outputs.base }}/valley/part3/*.jpg
+      - name: Save valley4
+        if: ${{ !cancelled() && steps.prep.outcome == 'success' && steps.valley.outputs.part4 == 'yes' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: DZ-valley4
+          retention-days: 7
+          if-no-files-found: warn
+          compression-level: 1
+          path: |
+            ${{ steps.prep.outputs.base }}/valley/part4/*.jpg
+      - name: Save valley5
+        if: ${{ !cancelled() && steps.prep.outcome == 'success' && steps.valley.outputs.part5 == 'yes' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: DZ-valley5
+          retention-days: 7
+          if-no-files-found: warn
+          compression-level: 1
+          path: |
+            ${{ steps.prep.outputs.base }}/valley/part5/*.jpg
+      - name: Nine encounters including the 8 kg and 120 kg props
+        id: arena
+        if: ${{ !cancelled() && steps.prep.outcome == 'success' }}
+        shell: powershell
+        run: |
+          & $env:DZ_PY -B $env:DZ_TEST arena $env:DZ_QA
+          $status = $LASTEXITCODE
+          $capture = Join-Path $env:DZ_QA 'arena'
+          # Windows JPEG viewing copies. The original UE PNGs remain on D.
+          Add-Type -AssemblyName System.Drawing
+          $jpg = [Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object MimeType -eq 'image/jpeg'
+          $opt = [Drawing.Imaging.EncoderParameters]::new(1)
+          $opt.Param[0] = [Drawing.Imaging.EncoderParameter]::new([Drawing.Imaging.Encoder]::Quality,[long]89)
+          $n = 0
+          foreach ($src in (Get-ChildItem -LiteralPath $capture -File -Filter '*.png' | Sort-Object Name)) {
+            $part = Join-Path $capture ('part' + [Math]::Floor($n/300))
+            if ($n % 300 -eq 0) {New-Item -ItemType Directory -Path $part | Out-Null}
+            $img = [Drawing.Image]::FromFile($src.FullName)
+            try {$img.Save((Join-Path $part ($src.BaseName+'.jpg')),$jpg,$opt)} finally {$img.Dispose()}
+            $n++
+            if ($n % 300 -eq 1) {"part$([Math]::Floor($n/300))=yes" | Out-File $env:GITHUB_OUTPUT -Encoding utf8 -Append}
+          }
+          $opt.Dispose()
+          Write-Host "Exported $n frames"
+          if ($status) {throw 'Failed arena test'}
+      - name: Save arena
+        if: ${{ !cancelled() && steps.prep.outcome == 'success' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: DZ-arena
+          retention-days: 7
+          if-no-files-found: warn
+          compression-level: 1
+          path: |
+            ${{ steps.prep.outputs.base }}/arena/*.json
+            ${{ steps.prep.outputs.base }}/arena/part0/*.jpg
+      - name: Save arena1
+        if: ${{ !cancelled() && steps.prep.outcome == 'success' && steps.arena.outputs.part1 == 'yes' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: DZ-arena1
+          retention-days: 7
+          if-no-files-found: warn
+          compression-level: 1
+          path: |
+            ${{ steps.prep.outputs.base }}/arena/part1/*.jpg
+      - name: Loopback host, guest, rejoin and full restart
+        id: lan
+        if: ${{ !cancelled() && steps.prep.outcome == 'success' }}
+        shell: powershell
+        run: |
+          & $env:DZ_PY -B $env:DZ_TEST lan $env:DZ_QA
+          $status = $LASTEXITCODE
+          $capture = Join-Path $env:DZ_QA 'lan'
+          if ($status) {throw 'Failed lan test'}
+      - name: Save lan
+        if: ${{ !cancelled() && steps.prep.outcome == 'success' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: DZ-lan
+          retention-days: 7
+          if-no-files-found: warn
+          compression-level: 1
+          path: |
+            ${{ steps.prep.outputs.base }}/lan/*.png
+            ${{ steps.prep.outputs.base }}/lan/lan.json
