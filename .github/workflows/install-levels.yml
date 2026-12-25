@@ -1,0 +1,48 @@
+name: DZ Win64 - instalacja poziomow 1-5
+on:
+  push:
+    branches: [codex/dz-mapa-857a]
+    paths: [.github/workflows/install-levels.yml]
+permissions: {}
+jobs:
+  test:
+    if: github.repository == 'sliferek2-cmyk/dzikieziemie-build' && github.actor == 'sliferek2-cmyk'
+    runs-on: [self-hosted, Windows, X64, ue59]
+    concurrency: dz-win64-local
+    timeout-minutes: 120
+    steps:
+      - name: Build, test and promote Win64 with a local backup
+        id: test_map
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:GIT_TERMINAL_PROMPT = '0'
+          $work = Join-Path $env:RUNNER_TEMP "map-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          New-Item -ItemType Directory -Path $work | Out-Null
+          git -C $work init -q
+          if ($LASTEXITCODE) {throw 'Cannot prepare transfer'}
+          git -C $work fetch -q --no-tags --depth=1 https://github.com/sliferek2-cmyk/dzikieziemie-build.git $env:GITHUB_SHA
+          if ($LASTEXITCODE) {throw 'Cannot fetch the test revision'}
+          if ((git -C $work rev-parse FETCH_HEAD) -ne $env:GITHUB_SHA) {throw 'Revision mismatch'}
+          git -C $work -c core.autocrlf=false checkout -q FETCH_HEAD -- InstallLevels.py Poziomy.md 02-Test-zapisu-v9.patch MapaWin64.py 01-Mapa-po-FieldMouse.patch
+          if ($LASTEXITCODE) {throw 'The script or patch is missing'}
+          $test = Join-Path $work 'MapaWin64.py'
+          $text = [IO.File]::ReadAllText($test).Replace("`r`n", "`n")
+          $digest = [Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($text))
+          if ([BitConverter]::ToString($digest).Replace('-', '') -ne '5968bc6e8f7d1dd13cf5ecb22d062f98d201187fa84f4adec80719aa3db5e9e3') {throw 'Unexpected test script'}
+          $python = 'D:\EPIC\UE_5.9\Engine\Binaries\ThirdParty\Python3\Win64\python.exe'
+          if (!(Test-Path -LiteralPath $python)) {$python = 'python.exe'}
+          $release = Join-Path $work 'InstallLevels.py'
+          if ((Get-FileHash -LiteralPath $release).Hash -ne '651ca842eef7bd4c8acdf594919291728f44ab9aa0c90052de42f096b8406de0') {throw 'Unexpected installer'}
+          & $python -B $release
+          if ($LASTEXITCODE) {throw 'Test failed. See the local log in the new map directory.'}
+          $report = Join-Path $work 'Mapa-wyniki.zip'
+          if (!(Test-Path -LiteralPath $report -PathType Leaf)) {throw 'Missing QA report'}
+          "report=$report" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+      - name: Keep the ten gameplay captures and their version
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: DZ-Mapa-Win64
+          path: ${{ steps.test_map.outputs.report }}
+          if-no-files-found: error
+          retention-days: 7
