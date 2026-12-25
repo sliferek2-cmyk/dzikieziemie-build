@@ -16,7 +16,7 @@ ROOT = Path(r'D:\DZBuilds')
 ENGINE = Path(r'D:\EPIC\UE_5.9')
 BASE = 'b6dd79179bcf4c890f8e1223903f9139d332a9bd'
 PATCH = HOME / '01-Mapa-po-FieldMouse.patch'
-EXPECTED = 'f403819492495dc17c34a105961223dcc9f6ac9b76539423b1a71f2d23bb6e6c'
+EXPECTED = '785dbd7bcec97cdbccd91302176cf4a4723410590e6e0d2427915a7b178acbec'
 INI = 'unreal/SurvivalStarter/Config/DefaultEngine.ini'
 ASSETS = 'unreal/SurvivalStarter/Content/'
 

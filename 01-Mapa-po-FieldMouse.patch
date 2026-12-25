@@ -1,5 +1,5 @@
 diff --git a/tests/FieldUI.cpp b/tests/FieldUI.cpp
-index 9d3c5bd4b93ceb38a4e0fece3bd54a6258ebe659..88fb345d349200606da88d0cd9d34ad09af4f461 100644
+index 9d3c5bd4b93ceb38a4e0fece3bd54a6258ebe659..cd52c70788a36b4b085d06d63d65bd980f8d0526 100644
 --- a/tests/FieldUI.cpp
 +++ b/tests/FieldUI.cpp
 @@ -1,4 +1,5 @@
@@ -24,7 +24,7 @@ index 9d3c5bd4b93ceb38a4e0fece3bd54a6258ebe659..88fb345d349200606da88d0cd9d34ad0
          }
          const float B=std::min({W/950,H/860,1.2f});
          for(int K=1;K<=8;K++){
-@@ -61,5 +62,34 @@ static void Pointer(){
+@@ -61,5 +62,49 @@ static void Pointer(){
      assert(Accept(5,{Item::StoneAxe,1}) && !Accept(5,{Item::StonePickaxe,1}));
      assert(!Accept(1,{}) && !Accept(9,{Item::Water,1}));
  }
@@ -57,9 +57,24 @@ index 9d3c5bd4b93ceb38a4e0fece3bd54a6258ebe659..88fb345d349200606da88d0cd9d34ad0
 +    M.Toggle(35);
 +    assert(M.Pin==-1);
 +}
++/** The last event stays put as new messages arrive. The tooltip has a separate lane. */
++static void CombatLanes(){
++    for(float W:{960.f,1024.f,1280.f,1600.f,1920.f,2560.f,3440.f}){
++        const float H=W==1024?768.f:W==2560?900.f:W==3440?1440.f:W*9/16;
++        const float B=std::min({1.2f,W/950,H/860});
++        for(bool Hover:{false,true})for(int N=1;N<=3;N++){
++            const auto L=Combat(W,H,Hover,N);
++            assert(L.FirstRow>H/2 && 16+420*L.Scale<W/2);
++            const float Last=L.FirstRow+(N-1)*CombatLayout::Step*L.Scale;
++            assert(std::abs(Last-Combat(W,H,Hover,1).FirstRow)<.01f);
++            assert(Last+CombatLayout::RowHeight*L.Scale<L.HintBottom-52);
++            assert(L.HintBottom<H-(Hover?160:93)*B);
++        }
++    }
++}
  /** Run all test groups. */
 -int main(){Geometry();Market();Pointer();puts("PASS: projection, shortcut layout, offer preview and rollback");}
-+int main(){Geometry();Market();Pointer();Navigation();puts("PASS: projection, keyboard navigation, shortcuts, offers and rollback");}
++int main(){Geometry();Market();Pointer();Navigation();CombatLanes();puts("PASS: projection, keyboard navigation, shortcuts, offers, rollback and combat lanes");}
 diff --git a/tests/HeroIntegration.py b/tests/HeroIntegration.py
 index bb81d2f4d7fd0457066adfaf7150044b7608a672..dbc29daf2f70d3d779ee4c41c0f23b30040c5016 100644
 --- a/tests/HeroIntegration.py
@@ -436,6 +451,204 @@ index a75a90b7942a8706324fe2850dac4dc06c522b06..a3409bf17f1a3ecbce502c4157d13c2c
      /** A held click is locked to the resource under the initial press. */
      TWeakObjectPtr<AActor> HeldNode;
      /** Repeat only after recovery while aim and equipment remain valid. */
+diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalDuel.cpp b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalDuel.cpp
+index 614f45ec27d298854cf8f7434e224bfd6573b219..417173a86711ae7ea7d543b41ab880f8e284a1cb 100644
+--- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalDuel.cpp
++++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalDuel.cpp
+@@ -175,10 +175,10 @@ FString ASurvivalCharacter::SectorWarning(const ASurvivalBrood* Enemy) const
+ {
+     const TCHAR* Label=TEXT("POZA GARDĄ");
+     switch(IncomingSector(Enemy)){
+-    case DzFinish::Cut::Left:Label=TEXT("← LEWA");break;
+-    case DzFinish::Cut::Right:Label=TEXT("→ PRAWA");break;
+-    case DzFinish::Cut::Up:Label=TEXT("↑ GÓRA");break;
+-    case DzFinish::Cut::Down:Label=TEXT("↓ DÓŁ");break;
++    case DzFinish::Cut::Left:Label=TEXT("Z LEWEJ");break;
++    case DzFinish::Cut::Right:Label=TEXT("Z PRAWEJ");break;
++    case DzFinish::Cut::Up:Label=TEXT("Z GÓRY");break;
++    case DzFinish::Cut::Down:Label=TEXT("Z DOŁU");break;
+     default:break;
+     }
+     return FString::Printf(TEXT("ATAK • %s   |   %s"),Label,Enemy->Warning());
+@@ -958,19 +958,19 @@ FString ASurvivalCharacter::DuelLabel() const
+     const bool Sword=CombatWeapon()==DzCombat::Item::WoodenSword;
+     if(BladeGuard.held)State=TEXT("GARDA MIECZEM");
+     else if(Sword && SwordChain.window>0)State=FString::Printf(TEXT("SERIA %d/3"),SwordChain.stage);
+-    if(Sword && DuelTarget->Prone.exposed())State=TEXT("DOBICIE • ↓ + LPM");
++    if(Sword && DuelTarget->Prone.exposed())State=TEXT("DOBICIE • DÓŁ + LPM");
+     if(Sword && Brain.RiposteTime>0)State=TEXT("KONTRA +50% • MIECZ");
+     if(WildGroup.count>1){
+         for(int32 I:WildGroup.ids)if(I>=0){
+             auto* Attacker=WildActors[I].Get();
+             if(!Attacker)continue;
+-            if(Sword && Attacker->Prone.exposed())State=TEXT("DOBICIE • ↓ + LPM");
++            if(Sword && Attacker->Prone.exposed())State=TEXT("DOBICIE • DÓŁ + LPM");
+             if(Sword && Attacker->Brain.RiposteTime>0)State=TEXT("KONTRA +50% • MIECZ");
+             if(!Attacker->Brain.Telegraph)continue;
+             return SectorWarning(Attacker);
+         }
+-        if(DuelTarget->Sentinel.rank>=0)return FString::Printf(TEXT("Strażnicy × %d   |   %s"),WildGroup.count,*State);
+-        return FString::Printf(TEXT("Stado × %d   |   %s"),WildGroup.count,*State);
++        if(DuelTarget->Sentinel.rank>=0)return FString::Printf(TEXT("Strażnicy • %d   |   %s"),WildGroup.count,*State);
++        return FString::Printf(TEXT("Stado • %d   |   %s"),WildGroup.count,*State);
+     }
+     if(Brain.Telegraph) State=SectorWarning(DuelTarget.Get());
+     else if(DuelTarget->GuardRead.phase==DzGuard::Phase::Circle)State=TEXT("OBEJŚCIE GARDY");
+diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalFieldUI.h b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalFieldUI.h
+index f5224b1d3966b829a91df99301efd1ccab72a3ea..73dfd9845292336a3a93f32e3590c03d45cdb0b5 100644
+--- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalFieldUI.h
++++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalFieldUI.h
+@@ -11,6 +11,18 @@ inline float MapCoord(double Cm,float Radius){
+ }
+ /** Keep a gap between pack and equipment while preserving keyboard order. */
+ inline float SlotCenter(int Key){return (Key-4.5f)*104.f+(Key>4?14.f:-14.f);}
++/** Keep the three newest armour messages above the hint, hover tooltip and belt. */
++struct CombatLayout {
++    float HintBottom,Scale,FirstRow;
++    static constexpr float Step=30.f,RowHeight=27.f;
++};
++/** Share one lower edge between the regular HUD and combat, including recorded fights. */
++inline CombatLayout Combat(float W,float H,bool Hover,int Rows){
++    const float Belt=std::min({1.2f,W/950.f,H/860.f});
++    const float Bottom=H-(Hover?170.f:104.f)*Belt;
++    const float Scale=std::min({1.2f,W/1250.f,H/720.f});
++    return {Bottom,Scale,Bottom-58.f-std::clamp(Rows,0,3)*CombatLayout::Step*Scale};
++}
+ /** Compute the exact rejection or success from a disposable copy of the authoritative model. */
+ inline bool Offer(const Town& State,const Sites& Buildings,Action Choice){
+     if(Choice!=Action::Sell && Choice!=Action::Buy)return false;
+diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalHUD.cpp b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalHUD.cpp
+index c24a27afb1da62529a893b3f591791ecd68a888d..779e4a5831fc814ea2ed9ec0a8a2aed2165b0580 100644
+--- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalHUD.cpp
++++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalHUD.cpp
+@@ -152,27 +152,12 @@ void ASurvivalHUD::DrawVital(const FString& Label,float Value,float Y,const FLin
+ void ASurvivalHUD::DrawHUD()
+ {
+     Super::DrawHUD();
+-    // Display only real transfers and durability changes. Keep the enemy faces clear.
+     const auto* OwnerPC=GetOwningPlayerController();
+     const auto* Hero=OwnerPC?Cast<ASurvivalCharacter>(OwnerPC->GetPawn()):nullptr;
+     if(Canvas && Hero && Hero->SheetVisible()){DrawHeroSheet(*Hero);return;}
+     if(Canvas && Hero && Hero->Inventory && !Hero->MenuVisible && !Hero->Atlas && !Hero->bTownPanel && !Hero->bInventoryOpen &&
+         GetWorld()->GetTimeSeconds()<Hero->Inventory->TrainingUntil)
+         LedgerText(Hero->Inventory->TrainingMessage,FLinearColor(.94f,.7f,.32f),24.f,Canvas->SizeY*.38f,nullptr,1.15f);
+-    if(Canvas && Hero && !Hero->GearHistory.IsEmpty() && !Hero->MenuVisible &&
+-        !Hero->bInventoryOpen && GetWorld()->GetTimeSeconds()<Hero->GearUntil){
+-        const float Zoom=FMath::Clamp(Canvas->SizeX/1350.f,.75f,1.5f);
+-        const float BaseY=Canvas->SizeY-(Hero->BattleLive?124.f:220.f)*Zoom;
+-        int32 Row=0;
+-        for(const auto& Line:Hero->GearHistory){
+-            const float Y=BaseY+Row*33*Zoom;
+-            LedgerBox(FLinearColor(.009f,.012f,.014f,.87f),27*Zoom,Y,460*Zoom,31*Zoom);
+-            LedgerBox(FLinearColor(.79f,.43f,.12f),27*Zoom,Y,3*Zoom,31*Zoom);
+-            LedgerText(Line,Row+1==Hero->GearHistory.Num()?FLinearColor(1.f,.81f,.46f):FLinearColor(.82f,.83f,.8f),
+-                39*Zoom,Y+6*Zoom,nullptr,1.16f*Zoom);
+-            ++Row;
+-        }
+-    }
+     // Opt-in inset uses the inventory camera, never an illustrative armour icon.
+     if(Canvas && Hero && Hero->BattleLive && FParse::Param(FCommandLine::Get(),TEXT("DZKitReview"))){
+         if(auto* Image=Hero->GetPreviewTexture()){
+@@ -465,8 +450,24 @@ void ASurvivalHUD::DrawHUD()
+             DrawDuel(*Character);
+ 
+             const auto* Pack=Character->Inventory.Get();
+-            const float BeltScale=FMath::Min(1.2f,FMath::Min(Canvas->SizeX/950.f,Canvas->SizeY/860.f));
+-            const float Bottom=Canvas->SizeY-(Character->BeltPointer?170.f:104.f)*BeltScale;
++            // Only draw actual transfers on the world HUD. Stack upwards from the hint.
++            const auto Layout=DzFieldUI::Combat(Canvas->SizeX,Canvas->SizeY,Character->BeltPointer,Character->GearHistory.Num());
++            const float Bottom=Layout.HintBottom;
++            if(GetWorld()->GetTimeSeconds()<Character->GearUntil){
++                const float Z=Layout.Scale;
++                for(int32 Row=0;Row<Character->GearHistory.Num();++Row){
++                    const float Y=Layout.FirstRow+Row*DzFieldUI::CombatLayout::Step*Z;
++                    const float H=DzFieldUI::CombatLayout::RowHeight*Z;
++                    const bool Last=Row+1==Character->GearHistory.Num();
++                    const auto Tint=Last?DzTree::Gold:DzTree::Bone;
++                    LedgerBox(DzTree::Shadow,16,Y,420*Z,H);
++                    LedgerBox(Last?DzTree::Gold:DzTree::Wire,16,Y,3*Z,H);
++                    if(LoadSkillAtlas()){
++                        DzTree::CanvasBrush B{*this,SkillAtlas.Get(),SkillWidths,16,Y,Z};
++                        B.Text(Character->GearHistory[Row],12,3,16,Tint,0,0,396);
++                    }else LedgerText(Character->GearHistory[Row],Tint,16+12*Z,Y+3*Z,nullptr,Z);
++                }
++            }
+             const float Width=FMath::Min(620.f,Canvas->SizeX-32.f);
+             LedgerBox(FLinearColor(.025f,.017f,.012f,.85f),16,Bottom-52,Width,50);
+             const FString Hint=Character->IsBuildMode()?Character->GetBuildHint():
+@@ -496,15 +497,17 @@ void ASurvivalHUD::DrawStory(const ASurvivalCharacter& Character)
+     const auto* Inv=Character.Inventory.Get();
+     if(!Inv || !Canvas) return;
+     const auto& Story=Inv->GetStory();
+-    const float W=FMath::Min(390.f,Canvas->SizeX*.42f),X=Canvas->SizeX-W-20.f,Y=24.f;
++    const bool FreePlay=Story.GetMode()==SurvivalStory::Mode::Sandbox;
++    const float W=FMath::Min(390.f,FreePlay?Canvas->SizeX*.5f-222.f:Canvas->SizeX*.42f);
++    const float X=Canvas->SizeX-W-20.f,Y=24.f;
+     if(W<170.f) return;
+     const float Scale=FMath::Min(1.f,W/350.f);
+     const auto Step=Story.GetStage();
+     const bool Expanded=Character.IsJournalOpen();
+-    if(Story.GetMode()==SurvivalStory::Mode::Sandbox) {
++    if(FreePlay) {
+         LedgerBox(FLinearColor(.043f,.029f,.019f,.90f),X,Y,W,65.f);
+-        LedgerText(TEXT("SANDBOX | K Armory | All recipes"),FLinearColor(.96f,.79f,.43f),X+10.f,Y+10.f,nullptr,Scale);
+-        LedgerText(TEXT("Story paused. Restart Play to resume."),FLinearColor::White,X+10.f,Y+33.f,nullptr,.86f*Scale);
++        LedgerText(TEXT("Swobodna gra   |   K  Zbrojownia"),FLinearColor(.96f,.79f,.43f),X+10.f,Y+10.f,nullptr,Scale);
++        LedgerText(TEXT("Wszystkie przepisy. Fabuła wróci po restarcie."),FLinearColor::White,X+10.f,Y+33.f,nullptr,.86f*Scale);
+         return;
+     }
+     const float H=Expanded?FMath::Min(475.f,Canvas->SizeY-95.f):155.f;
+@@ -982,8 +985,11 @@ void ASurvivalHUD::DrawDuelPoint(const FString& Label,FLinearColor Tint,float X,
+ /** Keep the center free for aiming. Hostile and friendly events use separate lanes. */
+ void ASurvivalHUD::DrawDuel(const ASurvivalCharacter& Hero)
+ {
+-    const float Mid=Canvas->SizeX*.5f,Top=Canvas->SizeY*.215f;
+-    const float Width=FMath::Min(356.f,Canvas->SizeX*.68f),Left=Mid-Width*.5f;
++    // Clear the compass even when it shows a resource and a map pin together.
++    const float Mid=Canvas->SizeX*.5f;
++    const float Top=(Hero.MapChoice.Pin>=0 && Hero.Survey!=0)?94.f:72.f;
++    const float Width=FMath::Min(386.f,Canvas->SizeX*.68f);
++    const float Left=FMath::Min(Canvas->SizeX-Width-10.f,FMath::Max(Top>90?372.f:287.f,Mid-Width*.5f));
+     const FLinearColor Gold(.98f,.7f,.32f),Paper(1.f,.92f,.74f),Dark(.018f,.012f,.009f,.93f);
+     const FString State=Hero.DuelLabel();
+     if(const auto* Target=Hero.DuelTarget.Get()){
+@@ -992,20 +998,27 @@ void ASurvivalHUD::DrawDuel(const ASurvivalCharacter& Hero)
+         const float Fraction=FMath::Clamp(Brain.Health/Maximum,0.f,1.f);
+         LedgerBox(Dark,Left,Top,Width,42);
+         const FString HP=FString::Printf(TEXT("%s   %d / %d HP"),Target->EncounterName(),FMath::CeilToInt(Brain.Health),Maximum);
+-        LedgerText(HP,Paper,Left+10,Top+5,nullptr,1.08f);
+-        float W=0,H=0;
+-        GetTextSize(State,W,H,nullptr,1.f);
+-        if(Hero.WildGroup.count>1){
+-            LedgerBox(Dark,Left,Top+42,Width,26);
+-            const bool Alert=State.StartsWith(TEXT("ATAK"));
+-            LedgerText(State,Alert?FLinearColor(1.f,.29f,.08f):Gold,Left+10,Top+46);
+-        }else LedgerText(State,Brain.Telegraph?FLinearColor(1.f,.29f,.08f):Gold,Left+Width-W-10,Top+6);
++        // A single enemy can also telegraph a long directional attack.
++        const bool Alert=State.StartsWith(TEXT("ATAK")) || (Hero.WildGroup.count<=1 && Brain.Telegraph);
++        const auto Tone=Alert?FLinearColor(1.f,.29f,.08f):Gold;
++        LedgerBox(Dark,Left,Top+42,Width,26);
++        if(LoadSkillAtlas()){
++            DzTree::CanvasBrush B{*this,SkillAtlas.Get(),SkillWidths,Left,Top,1};
++            B.Text(HP,10,3,16,Paper,0,0,Width-20);
++            B.Text(State,10,44,15,Tone,0,0,Width-20);
++        }else{
++            LedgerText(HP,Paper,Left+10,Top+3);
++            LedgerText(State,Tone,Left+10,Top+44,nullptr,.9f);
++        }
+         LedgerBox(FLinearColor(.14f,.035f,.023f),Left+10,Top+27,Width-20,8);
+         LedgerBox(FLinearColor(.82f,.054f,.032f),Left+10,Top+27,(Width-20)*Fraction,8);
+         LedgerBox(FLinearColor(1.f,.32f,.11f),Left+10,Top+27,(Width-20)*Fraction,2);
+     }else if(!State.IsEmpty()){
+         LedgerBox(Dark,Left,Top,Width,30);
+-        LedgerText(State,Gold,Left+10,Top+6,nullptr,1.1f);
++        if(LoadSkillAtlas()){
++            DzTree::CanvasBrush B{*this,SkillAtlas.Get(),SkillWidths,Left,Top,1};
++            B.Text(State,10,4,15,Gold,0,0,Width-20);
++        }else LedgerText(State,Gold,Left+10,Top+4,nullptr,.9f);
+     }
+     // Separate the defenders' results from the player's own guard feedback.
+     for(int32 I:Hero.WildGroup.ids)if(I>=DzEco::Population){
 diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalMapSelection.h b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalMapSelection.h
 new file mode 100644
 index 0000000000000000000000000000000000000000..d4b5b19280e926f29eea47b297eff94d058f1d47
