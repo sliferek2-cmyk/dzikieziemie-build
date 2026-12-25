@@ -1,4 +1,4 @@
-"""Replay the three incomplete checks on an isolated copy of the exact Win64 map build."""
+"""Replay combat, LAN and the forest checks on an isolated copy of the exact Win64 map build."""
 from pathlib import Path
 from datetime import datetime, timezone
 from hashlib import sha256
@@ -13,9 +13,9 @@ import tempfile
 import time
 
 # The source is the QA build only. The installed game and its profiles are never opened.
-BUILD = '7b5cade540058a646dcd56cd4223a3f5c18cfc3c'
-REPORT_HASH = '4cdc98d05f10b2b338356938294d659b31771b7cf2a147dbf1f6067a102f5dc3'
-PATCH_HASH = 'f403819492495dc17c34a105961223dcc9f6ac9b76539423b1a71f2d23bb6e6c'
+BUILD = '603fdf2a4531361de80c9c97bd8058ad1402fa9e'
+REPORT_HASH = '4fb5c942f13f5bbb2bc6c80f838fd25ac6e56f630ba6f4bb53f11c51387e59db'
+PATCH_HASH = '785dbd7bcec97cdbccd91302176cf4a4723410590e6e0d2427915a7b178acbec'
 CHECK_HASH = '074a58ae724977f99f4bc5db2b142441704f79979a97436e1d22773730a284c8'
 EXE = Path('SurvivalStarter/Binaries/Win64/SurvivalStarter.exe')
 MAP = '/Game/Maps/SurvivalMap'
@@ -34,7 +34,7 @@ def plain(path):
 
 def verify_source(root):
     """Check results, source delta and verifier before selecting the executable."""
-    src = plain(plain(root) / 'map-rz9mre4h')
+    src = plain(plain(root) / 'map-7q8wrn6i')
     checker = src / 'src/unreal/SurvivalStarter/tests/portable/check_valley_battle.py'
     for f, digest in [(src/'Mapa-wyniki.zip',REPORT_HASH),(src/'map.patch',PATCH_HASH),(checker,CHECK_HASH)]:
         path = src
@@ -224,6 +224,35 @@ def lan(exe, work, export, check):
     write_report(export/'lan.json',dict(host_xp=10,guest_xp=20,rejoin=True,restart=True))
 
 
+def ride_events(text):
+    """Keep only the numerical replay records used by the two packaged forest checks."""
+    if re.search(r'Fatal error|Ensure condition failed|Failed to compile Material|Shader compilation failures|Set new viewmode:',text):
+        raise ValueError('Ride replay contains an engine or material error')
+    return re.findall(
+        r'ForestView active=\d+ slots=\d+ masks=\d+|PineMesh SM_GladePine82 slots=\d+|'
+        r'PineWeather surface=Soft(?:Rain|Snow|Wind) ready=\d+ count=\d+|'
+        r'DZCheck \d+ mount=\d+ mesh=\d+ speed=[\d.]+|'
+        r'TreeIK groups=\d+ crowns=\d+ quality=\d+ radius=[\d.]+ gust=[\d.]+',text)
+
+
+def ride(exe, work, export, check):
+    """Exercise mounted and on-foot HUDs, material restoration and weather on the same clean game."""
+    log = work/'ride.log'
+    args = [str(exe),MAP,'-Dolina1000','-DZCheck',*FLAGS,'-nosound','-NoVSync','-NoScreenMessages',
+            '-ResX=1600','-ResY=900','-UseFixedTimeStep','-FPS=30','-benchmark','-benchmarkseconds=23',
+            f'-abslog={log}']
+    subprocess.run(args,cwd=exe.parent,check=True,timeout=420)
+    events=ride_events(log_text(log))
+    write_report(export/'ride.json',dict(events=events))
+    for frame in [103,201,276,620]:
+        name=f'ride{frame}.png'
+        files=list((exe.parents[2]/'Saved').rglob(name))
+        if len(files)!=1 or check.frame_size(plain(files[0]))!=(1600,900):
+            raise ValueError('Missing or invalid '+name)
+        shutil.copyfile(files[0],export/name)
+    print('Ride replay captured',len(events),'markers and four frames for inspection',flush=True)
+
+
 def main():
     """Never start an installation or touch the player's copy of Windows."""
     import importlib.util
@@ -243,7 +272,7 @@ def main():
         os.environ['TEMP']=os.environ['TMP']=str(work)
         exe=copy_game(win,work/'Windows')
         print('Win64 game SHA256',sha256(exe.read_bytes()).hexdigest(),flush=True)
-        {'arena':arena,'valley':valley,'lan':lan}[mode](exe,work,export,check)
+        {'arena':arena,'valley':valley,'lan':lan,'ride':ride}[mode](exe,work,export,check)
 
 
 if __name__=='__main__':

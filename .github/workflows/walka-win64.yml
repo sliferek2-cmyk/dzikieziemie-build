@@ -1,4 +1,4 @@
-name: DZ Win64 - arena, valley and LAN
+name: DZ Win64 - combat HUD, LAN and ride
 on:
   push:
     branches: [codex/dz-mapa-857a]
@@ -29,7 +29,7 @@ jobs:
           $test = Join-Path $work 'CombatWin64.py'
           $text = [IO.File]::ReadAllText($test).Replace("`r`n", "`n")
           $digest = [Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($text))
-          if ([BitConverter]::ToString($digest).Replace('-', '') -ne '28aafaaaa8201524b0e6b9612f7bcc78f484acdf22be0d169bcc3bcab8c6b212') {throw 'Unexpected test script'}
+          if ([BitConverter]::ToString($digest).Replace('-', '') -ne '97c37b4cead9eec30f606923fc1c519c6546a05fc6b6d769c80dd0599abbf5be') {throw 'Unexpected test script'}
           $python = 'D:\EPIC\UE_5.9\Engine\Binaries\ThirdParty\Python3\Win64\python.exe'
           if (!(Test-Path -LiteralPath $python)) {$python = 'python.exe'}
           $base = "D:\DZBuilds\proof-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
@@ -126,6 +126,26 @@ jobs:
           compression-level: 1
           path: |
             ${{ steps.prep.outputs.base }}/valley/part5/*.jpg
+      - name: Packaged ride, weather effects and material restoration
+        id: ride
+        if: ${{ !cancelled() && steps.prep.outcome == 'success' }}
+        shell: powershell
+        run: |
+          & $env:DZ_PY -B $env:DZ_TEST ride $env:DZ_QA
+          $status = $LASTEXITCODE
+          $capture = Join-Path $env:DZ_QA 'ride'
+          if ($status) {throw 'Failed ride test'}
+      - name: Save ride
+        if: ${{ !cancelled() && steps.prep.outcome == 'success' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: DZ-ride
+          retention-days: 7
+          if-no-files-found: warn
+          compression-level: 1
+          path: |
+            ${{ steps.prep.outputs.base }}/ride/*.png
+            ${{ steps.prep.outputs.base }}/ride/ride.json
       - name: Nine encounters including the 8 kg and 120 kg props
         id: arena
         if: ${{ !cancelled() && steps.prep.outcome == 'success' }}

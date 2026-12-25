@@ -6,6 +6,18 @@ import CombatWin64 as qa
 
 
 class Checks(unittest.TestCase):
+    def test_ride(self):
+        """Only expected riding and weather fields can leave the Windows runner."""
+        lines=['DZCheck 103 mount=1 mesh=1 speed=820.0','ForestView active=1 slots=12 masks=4',
+               'PineWeather surface=SoftSnow ready=1 count=720','PineMesh SM_GladePine82 slots=2',
+               'TreeIK groups=2 crowns=14 quality=3 radius=5200 gust=0.120']
+        text='\n'.join('local: '+line+' unrelated details' for line in lines)
+        self.assertEqual(qa.ride_events(text),lines)
+        for error in ('Fatal error','Set new viewmode:','Ensure condition failed',
+                      'Failed to compile Material','Shader compilation failures'):
+            with self.assertRaises(ValueError):
+                qa.ride_events(text+'\n'+error)
+
     def test_matrix(self):
         """One melee case per rig, three bow finishes and two moving props."""
         self.assertEqual(len(set(qa.CASES)),9)
