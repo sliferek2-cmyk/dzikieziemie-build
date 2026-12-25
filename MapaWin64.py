@@ -16,7 +16,7 @@ ROOT = Path(r'D:\DZBuilds')
 ENGINE = Path(r'D:\EPIC\UE_5.9')
 BASE = 'b6dd79179bcf4c890f8e1223903f9139d332a9bd'
 PATCH = HOME / '01-Mapa-po-FieldMouse.patch'
-EXPECTED = '785dbd7bcec97cdbccd91302176cf4a4723410590e6e0d2427915a7b178acbec'
+EXPECTED = '308d6a71a40d3e23c4d764e5bac921639d0111eceb887a529f7d3335bb8db7b9'
 INI = 'unreal/SurvivalStarter/Config/DefaultEngine.ini'
 ASSETS = 'unreal/SurvivalStarter/Content/'
 
@@ -145,7 +145,7 @@ def build(folder, engine):
     report = folder / 'Mapa-wyniki.zip'
     with zipfile.ZipFile(report, 'x', zipfile.ZIP_DEFLATED) as z:
         for phase in ('new', 'load'):
-            for name in ('Mapa.png', 'MapaKlawiatura.png', 'MapaTrop.png'):
+            for name in ('Mapa.png', 'MapaKlawiatura.png', 'MapaTrop.png', 'Poziomy.png', 'Chwyt.png'):
                 z.write(archive / 'MapQA' / phase / name, f'{phase}/{name}')
         z.writestr('wersja.txt', f'Win64 Development UE 5.9\n{stamp}\nBuild {revision}\n'
                    f'Base {BASE}\nPatch SHA256 {EXPECTED}\n'
