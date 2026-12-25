@@ -1,0 +1,1174 @@
+diff --git a/tests/FieldUI.cpp b/tests/FieldUI.cpp
+index 9d3c5bd4b93ceb38a4e0fece3bd54a6258ebe659..88fb345d349200606da88d0cd9d34ad09af4f461 100644
+--- a/tests/FieldUI.cpp
++++ b/tests/FieldUI.cpp
+@@ -1,4 +1,5 @@
+ #include "SurvivalFieldUI.h"
++#include "SurvivalMapSelection.h"
+ #include <cassert>
+ #include <cstdio>
+ using namespace DzFieldUI;
+@@ -33,12 +34,12 @@ static void Market(){
+ }
+ /** Hit-test at 16:9, 4:3 and ultrawide, including borders and incompatible gear. */
+ static void Pointer(){
+-    for(float W:{1024.f,1600.f,2560.f}){
+-        const float H=W==1024?768.f:900.f;
++    for(float W:{1024.f,1280.f,1600.f,1920.f,2560.f}){
++        const float H=W==1024?768.f:W==1280?720.f:W==1920?1080.f:900.f;
+         const float S=std::min(W/1050,H/800);
+         for(int I=0;I<100;++I){
+             Mouse M{W/2+(I%10*52+26-400)*S,H/2+(I/10*52+26-280)*S,W,H};
+-            assert(M.Map()==I);
++            assert(M.Map()==I && MapSelection::Sector(DzValley::Hub(9-I/10),DzValley::Hub(I%10))==I);
+         }
+         const float B=std::min({W/950,H/860,1.2f});
+         for(int K=1;K<=8;K++){
+@@ -61,5 +62,34 @@ static void Pointer(){
+     assert(Accept(5,{Item::StoneAxe,1}) && !Accept(5,{Item::StonePickaxe,1}));
+     assert(!Accept(1,{}) && !Accept(9,{Item::Water,1}));
+ }
++/** Each edge stops at the last sector. Arrow previews do not automatically move the pin. */
++static void Navigation(){
++    assert(MapSelection::Sector(50000,-50000)==0 && MapSelection::Sector(-50000,50000)==99);
++    for(int I=0;I<100;++I){
++        for(int Dx:{-1,0,1})for(int Dy:{-1,0,1}){
++            MapSelection M;
++            M.Step(-1,I,Dx,Dy);
++            const int X=I%10,Y=I/10;
++            assert(M.Focus==(Y+Dy<0 || Y+Dy>9?Y:Y+Dy)*10+(X+Dx<0 || X+Dx>9?X:X+Dx));
++            assert(M.Pin==-1);
++        }
++    }
++    MapSelection M;
++    M.Pointer(610,345);
++    M.Toggle(34);
++    M.Step(102,45,1,0);
++    M.Pointer(610,345);
++    assert(M.Preview(102)==35 && M.Pin==34);
++    M.Toggle(M.Preview(102));
++    assert(M.Pin==35);
++    M.Pointer(612,346);
++    assert(M.Preview(22)==22 && M.Pin==35);
++    M.Step(22,45,0,-1);
++    assert(M.Focus==12);
++    for(int Invalid:{-1,100,103,104,105})M.Toggle(Invalid);
++    assert(M.Pin==35);
++    M.Toggle(35);
++    assert(M.Pin==-1);
++}
+ /** Run all test groups. */
+-int main(){Geometry();Market();Pointer();puts("PASS: projection, shortcut layout, offer preview and rollback");}
++int main(){Geometry();Market();Pointer();Navigation();puts("PASS: projection, keyboard navigation, shortcuts, offers and rollback");}
+diff --git a/tests/HeroIntegration.py b/tests/HeroIntegration.py
+index bb81d2f4d7fd0457066adfaf7150044b7608a672..dbc29daf2f70d3d779ee4c41c0f23b30040c5016 100644
+--- a/tests/HeroIntegration.py
++++ b/tests/HeroIntegration.py
+@@ -26,7 +26,12 @@ def main():
+             section("VitalsComponent", "float USurvivalVitalsComponent::Bounded", "/** Applies finite"),
+             section("HUD", "namespace DzHeroPanel"),
+         ]), encoding="utf-8")
+-        for source in [ROOT / "tests/HeroTests.cpp", ROOT / "tests/LanProfiles.cpp", ROOT / "tests/TreeTests.cpp", cpp]:
++        controls = path / "MapInput.cpp"
++        controls.write_text((ROOT / "tests/MapInput.inc").read_text(encoding="utf-8") +
++                            section("Character", "void ASurvivalCharacter::NavigateMap", "/** Local showcase controls"),
++                            encoding="utf-8")
++        for source in [ROOT / "tests/HeroTests.cpp", ROOT / "tests/LanProfiles.cpp", ROOT / "tests/TreeTests.cpp",
++                       ROOT / "tests/FieldUI.cpp", controls, cpp]:
+             output = path / source.stem
+             subprocess.run(["g++", "-std=c++20", "-Wall", "-Wextra", "-Werror",
+                             "-fsanitize=undefined", "-fno-sanitize-recover=all",
+diff --git a/tests/MapInput.inc b/tests/MapInput.inc
+new file mode 100644
+index 0000000000000000000000000000000000000000..1ce99a7a83d9669bd1a1d69cdc37a84cea260ab4
+--- /dev/null
++++ b/tests/MapInput.inc
+@@ -0,0 +1,68 @@
++/** Lightweight controller for the production NavigateMap method. No renderer. */
++#include "SurvivalFieldUI.h"
++#include "SurvivalMapSelection.h"
++#include <cassert>
++#include <cstdio>
++using int32=int;
++namespace EKeys { enum Key {Left,Right,Up,Down,Enter,Delete,LeftAlt,RightAlt,Idle}; }
++using FKey=EKeys::Key;
++struct APlayerController {
++    FKey Key=EKeys::Idle;
++    bool Alt=false;
++    /** Return a fixed test viewport. */
++    void GetViewportSize(int& W,int& H)const{W=1600;H=900;}
++    /** Simulate a single key edge. */
++    bool WasInputKeyJustPressed(FKey K)const{return K==Key;}
++    /** Simulate the fullscreen modifier. */
++    bool IsInputKeyDown(FKey K)const{return K==EKeys::LeftAlt && Alt;}
++};
++template<class T> T* Cast(APlayerController* PC){return PC;}
++struct Point {
++    double X=0,Y=0;
++    /** Offset from the centre of the valley. */
++    Point operator-(Point Other)const{return {X-Other.X,Y-Other.Y};}
++};
++struct ASurvivalCharacter {
++    struct Land {
++        Point ValleyOrigin;
++        bool On=true;
++        bool IsValid()const{return On;}
++        Land* operator->(){return this;}
++    } Valley;
++    struct Bars {
++        float Health=100;
++        Bars GetVitals()const{return *this;}
++    } Stats,*Vitals=&Stats;
++    APlayerController PC,*Controller=&PC;
++    DzFieldUI::MapSelection MapChoice;
++    float MX=1030,MY=465;
++    bool Mouse=true;
++    /** Return the same simulated pointer used by the HUD. */
++    bool PointerXY(float& X,float& Y)const{X=MX;Y=MY;return Mouse;}
++    Point GetActorLocation()const{return {0,0};}
++    void NavigateMap();
++    /** Call the production input handler once per press. */
++    void Press(FKey Key){PC.Key=Key;NavigateMap();}
++};
++/** Cover focus transfer, absent controller, stationary cursor, life state and Alt+Enter. */
++int main(){
++    ASurvivalCharacter C;
++    auto& M=C.MapChoice;
++    M.Toggle(34);
++    C.Press(EKeys::Right);
++    assert(M.Focus==35 && M.Pin==34);
++    C.Press(EKeys::Enter);
++    assert(M.Pin==35);
++    C.PC.Alt=true;C.Press(EKeys::Enter);assert(M.Pin==35);
++    C.PC.Alt=false;
++    C.MX=610;C.MY=345;C.Press(EKeys::Idle);assert(M.Focus==-1);
++    C.Press(EKeys::Enter);assert(M.Pin==34);
++    C.Press(EKeys::Enter);assert(M.Pin==-1);
++    C.Mouse=false;C.Press(EKeys::Up);C.Press(EKeys::Enter);
++    assert(M.Focus==35 && M.Pin==35);
++    C.Stats.Health=0;C.Press(EKeys::Delete);assert(M.Pin==35);
++    C.Stats.Health=100;C.Valley.On=false;C.Press(EKeys::Delete);assert(M.Pin==35);
++    C.Valley.On=true;C.Controller=nullptr;C.Press(EKeys::Delete);assert(M.Pin==35);
++    C.Controller=&C.PC;C.Press(EKeys::Delete);assert(M.Pin==-1);
++    puts("PASS: real map input method with simulated controller");
++}
+diff --git a/unreal/SurvivalStarter/Build-Demo8.ps1 b/unreal/SurvivalStarter/Build-Demo8.ps1
+index a94282a1f6ed9ce8d6a0dfb7912667c7c388e018..e79cee51af4f33a56fc4bda6a2b4034a34332f4c 100644
+--- a/unreal/SurvivalStarter/Build-Demo8.ps1
++++ b/unreal/SurvivalStarter/Build-Demo8.ps1
+@@ -21,7 +21,7 @@ if ($Tests) {
+     Push-Location $Temp
+     try {
+         foreach ($Test in Get-ChildItem (Join-Path $PSScriptRoot 'tests\portable') -Filter '*_test.cpp') {
+-            & cl.exe /nologo /EHsc /std:c++17 /utf-8 "/I$PSScriptRoot\Source\SurvivalStarter" $Test.FullName
++            & cl.exe /nologo /FC /EHsc /std:c++17 /utf-8 "/I$PSScriptRoot\Source\SurvivalStarter" $Test.FullName
+             if ($LASTEXITCODE) { throw "Compile failed for $($Test.Name)" }
+             & (Join-Path $Temp ($Test.BaseName + '.exe'))
+             if ($LASTEXITCODE) { throw "Test failed for $($Test.Name)" }
+diff --git a/unreal/SurvivalStarter/Demo8-sterowanie.txt b/unreal/SurvivalStarter/Demo8-sterowanie.txt
+index 6ae4a3af2f0a5ebde8360c11f7d578a4d4bebdc5..710e30b85bb90bcacee4ccbc182c284377a37831 100644
+--- a/unreal/SurvivalStarter/Demo8-sterowanie.txt
++++ b/unreal/SurvivalStarter/Demo8-sterowanie.txt
+@@ -4,6 +4,9 @@ Wypakuj całą paczkę. Do nowego świata wejdź przez 3-Dolina-1km.bat.
+ Sosny reagują na pogodę automatycznie. Aby porównać obraz bez ugięcia, dopisz -NoTreeIK do parametrów gry w kopii skrótu 3-Dolina-1km.bat.
+ Po kreatorze wciśnij Enter. Na drodze 8 m przed tobą leżą pierwsze zapasy.
+ M   Mapa. Północ jest na górze. Każdy sektor ma 100 × 100 m.
++    Wskaż sektor myszą albo strzałkami. LPM lub Enter ustawia cel.
++    Ponowne wybranie tego samego pola lub Del usuwa cel. Esc, M lub PPM zamyka mapę.
++    Cel i trop zasobu są widoczne równocześnie po powrocie do świata.
+ N   Wyszukaj najbliższe zapasy, drzewo, kamień, żelazo lub miedź. Kolejne naciśnięcie wyłącza wskazówkę.
+ U   Zbierz dostępne luźne stosy w promieniu 2,5 m. Pełny plecak zostawia nadwyżkę.
+ 5   Topór do sosny na polanie. Przytrzymaj LPM, potem porąb pień i zbierz E.
+diff --git a/unreal/SurvivalStarter/Demo8.md b/unreal/SurvivalStarter/Demo8.md
+index a4856d80203c961cc54efd2002b75c38f16a429c..d09386bc263adf0fb82311ae4efd10eb3b108225 100644
+--- a/unreal/SurvivalStarter/Demo8.md
++++ b/unreal/SurvivalStarter/Demo8.md
+@@ -25,13 +25,12 @@ Po zbudowaniu tej wersji uruchom `3-Dolina-1km.bat`. Ugięcie pni jest domyślni
+ Użyj UE 5.9, Visual Studio z obsługą gier w C++ i Windows SDK. Wybierz krótki katalog bez spacji i pusty katalog docelowy. W PowerShell wykonaj
+ 
+ ```powershell
+-git clone --branch codex/ue59-dolina-kilometr --single-branch https://github.com/sliferek2-cmyk/vg2_dzikieziemie.git D:\RepoDZ8
+ Set-Location D:\RepoDZ8\unreal\SurvivalStarter
+ .\Build-Demo8.ps1 -EngineRoot 'D:\EPIC\UE_5.9' -Archive 'D:\BuildDZ8'
+ & 'D:\BuildDZ8\Windows\3-Dolina-1km.bat'
+ ```
+ 
+-Dostosuj EngineRoot do katalogu zawierającego Engine. Z archiwum samego projektu zacznij w katalogu pliku SurvivalStarter.uproject i pomiń pierwsze dwie komendy. Skrypt buduje edytor i grę Development, pakuje obie mapy, kopiuje pliki DZRide.bin oraz Catalogue0–6.bgra i przygotowuje cztery skróty. Przenoś cały katalog Windows.
++W przykładzie D:\RepoDZ8 to robocza kopia źródeł z nałożonymi poprawkami. Dostosuj EngineRoot do katalogu zawierającego Engine. Z katalogu pliku SurvivalStarter.uproject pomiń pierwszą komendę. Skrypt buduje edytor i grę Development, pakuje obie mapy, kopiuje modele, dane wierzchowca i katalog ikon oraz tworzy atlas Księgi Ocalałego. Przenoś czystą paczkę Windows bez prywatnych zapisów.
+ 
+ Opcja `-Tests` w x64 Developer PowerShell z dostępem do cl.exe uruchamia wszystkie testy C++ z tests/portable. Dodatkowy test startu wymaga Pythona 3 i kompilatora C++17.
+ 
+@@ -39,11 +38,24 @@ Opcja `-Tests` w x64 Developer PowerShell z dostępem do cl.exe uruchamia wszyst
+ python .\tests\portable\test_startup.py
+ ```
+ 
++## Test mapy w paczce Win64
++
++Z katalogu projektu uruchom poniższe polecenie na osobnej, świeżo zbudowanej kopii Development, przed pierwszą grą. Katalog `Windows\SurvivalStarter\Saved` i sąsiedni względem `Windows` katalog `MapQA` muszą być nieobecne. Zachowaj wcześniejsze zapisy i wyniki, wybierając nowy katalog kompilacji.
++
++```powershell
++python .\tests\portable\map_win64.py 'D:\BuildDZ8\Windows'
++```
++
++Skrypt uruchamia nową grę i wczytanie testowego zapisu, sprawdza kolejność zdarzeń w logu oraz pliki PNG 1600 × 900. Obejrzyj zrzuty w `MapQA\new` i `MapQA\load`. Na `Mapa.png` celem jest E4, na `MapaKlawiatura.png` strzałka w prawo i Enter przenoszą cel na F4, a `MapaTrop.png` powinien pokazać osobne wskazówki do F4 i żelaza. Po Del w logu powinno wystąpić `MapQA cleared=1 survey=4`. Ocena czytelności obrazu wymaga obejrzenia zrzutów z gry.
++
+ ## Demo 8.6 • dolina, zasoby i budowa osady
+ 
+ Uruchom `3-Dolina-1km.bat` i zatwierdź postać. To osobny wariant SurvivalMap z parametrem `-Dolina1000`. Zapis F5 i wczytanie F6 mają osobny slot. Pierwsze zapasy leżą na drodze 8 m przed graczem.
+ 
+ * M otwiera plan 10 × 10 sektorów. Jeden sektor ma bok 100 m. Złoty znacznik to gracz, błękitne punkty to budowle. Symbol w polu oznacza przeważający zasób, także po jego wyczerpaniu.
++* Strzałki przesuwają wybór o jedno pole, bez przeskoku przez krawędź. Pierwszy ruch zaczyna się od pola pod kursorem, a poza siatką od przypiętego celu lub własnego sektora. Ruch myszą przywraca wskazywanie kursorem.
++* Kliknij sektor lub wybierz go strzałkami i naciśnij Enter. Powtórzenie usuwa cel. Del usuwa go z dowolnego miejsca na mapie. M, Esc i PPM zamykają mapę. Cel dotyczy bieżącej sesji.
++* Kliknięcie zasobu w legendzie włącza lub wyłącza jego trop. Po zamknięciu mapy HUD podaje osobno kierunek i odległość do środka wybranego sektora oraz do najbliższego zasobu.
+ * N przełącza szukanie pakunków, drzewa, kamienia, żelaza i miedzi, po czym wyłącza wskazówkę. Kierunek i odległość dotyczą najbliższego dostępnego celu w linii prostej. W plecaku N zachowuje dotychczasową funkcję.
+ * U zbiera widoczne pakunki do 2,5 m. Po zapełnieniu plecaka reszta zostaje na ziemi. Na polanach używaj topora (5) albo kilofa (6), przytrzymaj LPM i zbierz urobek przez E. Dekoracje poza punktami wydobycia nie dostarczają surowców.
+ * B uruchamia budowanie bez darmowego drewna w tej dolinie. F otwiera katalog. Dla podłóg i bruku Y wybiera 1–3 pola, R obraca, Q zmienia materiał. LPM zatwierdza cały rząd po kontroli podłoża, kolizji i kosztu. Na zboczu wybierz bardziej płaski fragment.
+diff --git a/unreal/SurvivalStarter/Demo86-Walka.md b/unreal/SurvivalStarter/Demo86-Walka.md
+index 1f8f069a230ca720dc07112772d24a94e69febab..b57db6e75d12c7f8beda04b9dd6a0a5b4f791640 100644
+--- a/unreal/SurvivalStarter/Demo86-Walka.md
++++ b/unreal/SurvivalStarter/Demo86-Walka.md
+@@ -302,20 +302,41 @@ Wariant M_OrcAsh ma przyciemnione twarze, wypukłe blizny, nitowane płyty i odd
+ W próbie z poprawionymi proporcjami orków osie chwytu rękawic, ostrzy i tarcz są związane z dotychczasowymi punktami fizyki. Palce mają stały chwyt. Zasięg miecza od dłoni wynosi 104 cm.
+ 
+ ### Orkowie z Doliny – wariant IronOrc
+-Po imporcie z -DZOrcs uruchom grę z -DZOrcs -Dolina1000. Wariant wykorzystuje głowę, barki i korpus Orc Warrior (Mint, CC0, patrz Bestiary-Credits.txt) oraz proceduralne kończyny i wyposażenie. Trzech wojowników ma tę samą siatkę z różnym zabarwieniem. Brak pliku Content/IronOrc.dzb lub materiału M_IronOrcV2 przywraca poprzedni korpus. W logu każdego poprawnie załadowanego orka pojawia się IronOrc active.
+-Źródła są gotowe do importu. Opcjonalne odtworzenie z oryginalnego GLB wymaga NumPy, Pillow i SciPy. Z katalogu projektu uruchom python Art/BakeIronOrc.py mint.glb i python tests/portable/iron_bake_test.py mint.glb w tym samym środowisku. Test C++ iron_orc_test.cpp również wymaga katalogu projektu jako katalogu roboczego.
++Po imporcie z -DZOrcs uruchom grę z -DZOrcs -Dolina1000. Wariant wykorzystuje głowę, barki i korpus Orc Warrior (Mint, CC0, patrz Bestiary-Credits.txt) oraz proceduralne kończyny i wyposażenie. Trzech wojowników ma tę samą siatkę z różnym zabarwieniem. Brak pliku Content/IronOrc.dzb lub materiału M_IronOrcV2 przywraca poprzedni korpus. W logu każdego poprawnie załadowanego orka pojawia się `SculptOrc active` z numerem wojownika i liczbą wierzchołków.
++Źródła są gotowe do importu. Opcjonalne odtworzenie z oryginalnego GLB wymaga NumPy, Pillow i SciPy. Z katalogu projektu uruchom python Art/BakeIronOrc.py mint.glb i python tests/portable/iron_bake_test.py mint.glb w tym samym środowisku.
+ 
+ ### Trzy rzeźby twarzy
+-W trybie -DZOrcs po załadowaniu IronOrc każdy wojownik ma własny kształt czaszki i rozmieszczenie blizn. Lazur ma wydłużoną czaszkę i rozciętą brew, Ametyst wysuniętą szczękę i skośną bruzdę, Bursztyn zapadniętą skroń i podwójną szramę. Podział trójkątów i modelowanie odbywają się raz przed utworzeniem sekcji. Parametr -DZFaceReview ukrywa HUD wyłącznie razem z -DZValleyBattle. Test tests/portable/orc_faces_test.cpp należy uruchamiać z katalogu projektu zawierającego Content/IronOrc.dzb.
++W trybie -DZOrcs po załadowaniu IronOrc każdy wojownik ma własny kształt czaszki i rozmieszczenie blizn. Lazur ma wydłużoną czaszkę i rozciętą brew, Ametyst wysuniętą szczękę i skośną bruzdę, Bursztyn zapadniętą skroń i podwójną szramę. Podział trójkątów i modelowanie odbywają się raz przed utworzeniem sekcji. Parametr -DZFaceReview ukrywa HUD wyłącznie razem z -DZValleyBattle.
+ 
+ ### Mimika podczas walki
+-Wariant IronOrc tworzy trzy zestawy przesunięć twarzy przy wczytaniu. Utrata HP uruchamia grymas, pełne parowanie nie wywołuje bólu. Rozpoczęcie zamachu steruje brwiami i otwarciem szczęki. Dolne kły i język podążają za stawem żuchwy. Ruch ust i dźwięk korzystają z tej samej obwiedni. W trybie -DZFaceReview log OrcFace zawiera wartości hurt, threat, roar i jaw z aktualizacji pozy. Testy portable/orc_acting_test.cpp oraz portable/iron_orc_test.cpp wymagają uruchomienia z katalogu projektu zawierającego Content/IronOrc.dzb.
++Wariant IronOrc tworzy trzy zestawy przesunięć twarzy przy wczytaniu. Utrata HP uruchamia grymas, pełne parowanie nie wywołuje bólu. Rozpoczęcie zamachu steruje brwiami i otwarciem szczęki. Dolne kły i język podążają za stawem żuchwy. Ruch ust i dźwięk korzystają z tej samej obwiedni. W trybie -DZFaceReview log OrcFace zawiera wartości hurt, threat, roar i jaw z aktualizacji pozy.
+ 
+ ### Głosy orków
+ Trzy profile syntezy 48 kHz mają różne wysokości, rezonanse i udział szumu. Aktor przekazuje próbki do USoundWaveProcedural i odtwarza je przez UAudioComponent. Utrata HP przerywa ryk, a śmiertelny cios uruchamia ostatnie westchnienie zamiast zwykłego grymasu. Testy orc_voice_test i orc_acting_test obejmują przerwanie, współbrzmienie i powrót szczęki po wydechu.
+ Przy -DZValleyBattle -DZOrcs -UseFixedTimeStep -FPS=25 gra zapisuje Saved/ValleyBattle/OrcVoices.pcm, 48 kHz stereo S16LE. To oddzielna ścieżka głosów przed wyjściem urządzenia, bez efektów otoczenia. Na klatkę przypada 1920 próbek na kanał. Rejestrator umieszcza kopie buforów z odtwarzania na osi czasu symulacji i rozdziela je w panoramie.
+ 
+ ### Wymienne pancerze w Dolinie
+-Przy -DZOrcs i zaimportowanym M_IronOrcV2 orkowie noszą żelazny kirys, skórzany kaftan lub pancerz z brązu. Tułów w tunice, głowa, napierśnik i dwa naramienniki są osobnymi sekcjami lub częściami sekcji ciała. Zbroje wykorzystują wspólny krój i różne barwy materiału. Chronią odpowiednio przed 25%, 12% i 18% obrażeń w zwarciu (pozostałe obrażenia zaokrąglane w górę). Trafienie zabiera poziom, ciężkie uderzenie tarczą albo pocisk dwa. Pełne parowanie i dobicie odsłoniętego przeciwnika omijają zużycie. Ametyst może założyć zapasowy kirys po utracie kaftana.
++Przy -DZOrcs i zaimportowanym M_IronOrcV2 orkowie noszą żelazny kirys, skórzany kaftan lub pancerz z brązu. Tułów w tunice, głowa, napierśnik i dwa naramienniki są osobnymi sekcjami lub częściami sekcji ciała. Każdy z trzech pancerzy ma własny krój i materiał PBR. Chronią odpowiednio przed 25%, 12% i 18% obrażeń w zwarciu (pozostałe obrażenia zaokrąglane w górę). Trafienie zabiera poziom, ciężkie uderzenie tarczą albo pocisk dwa. Pełne parowanie i dobicie odsłoniętego przeciwnika omijają zużycie. Ametyst może założyć zapasowy kirys po utracie kaftana.
+ Pozostały sprzęt trafia do plecaka tak jak złoto. Przy braku miejsca zwolnij slot i użyj E przy ciele w ciągu minuty. Załóż łup w slocie tułowia, aby zamienić poprzednią ochronę. W automatycznej próbie bot sam wywołuje Equip. Standardowy widok postaci gracza wykorzystuje dotychczasowe ubranie. Identyfikatory 37–45 zachowują stan w plecaku i wyposażeniu. Starsze wersje gry mogą nie odczytać zapisu z tymi przedmiotami.
+-W ścieżce OrcVoices.pcm nagrywane są również trafienia w pancerze. Test tests/portable/orc_armour_test.cpp wymaga uruchomienia z katalogu projektu.
++W ścieżce OrcVoices.pcm nagrywane są również trafienia w pancerze.
++
++### Weryfikacja nagrania z paczki Win64
++
++Testy modelu używają `tests/portable/orc_fixture.h`. Skrypt `Build-Demo8.ps1 -Tests` kompiluje je z pełną ścieżką źródłową. Przy ręcznej kompilacji g++ przekaż bezwzględną ścieżkę do pliku CPP, jeśli program ma działać z innego katalogu.
++
++Użyj świeżej paczki i pustego katalogu nagrania. Poniższe polecenia wykonaj z katalogu projektu UE. Zmień ścieżkę do kopii testowej na dysku.
++
++```powershell
++$Game = 'D:\BuildDZ8\Windows\SurvivalStarter'
++$Capture = Join-Path $Game 'Saved\ValleyBattle'
++if (Test-Path $Capture) { throw 'Use a fresh test package' }
++$Log = Join-Path $Game 'ValleyBattle.log'
++$Exe = Join-Path $Game 'Binaries\Win64\SurvivalStarter.exe'
++$Options = @('/Game/Maps/SurvivalMap','-Dolina1000','-DZOrcs','-DZValleyBattle','-UseFixedTimeStep','-FPS=25','-dx11','-windowed','-RenderOffscreen','-unattended',('-abslog="' + $Log + '"'))
++$Run = Start-Process $Exe -WorkingDirectory (Split-Path $Exe) -ArgumentList $Options -PassThru -Wait
++if ($Run.ExitCode) { throw 'Game failed' }
++python tests/portable/check_valley_battle.py $Log $Capture
++if ($LASTEXITCODE) { throw 'Invalid capture' }
++```
++
++Skrypt sprawdza zakończenie starcia, trzy modele i materiały, zdarzenie głosowe, ciągłość numeracji i integralność bloków PNG oraz długość i obecność sygnału PCM. Wynik walki podaje oddzielnie. Ocena obrazu i odsłuch wymagają obejrzenia nagrania.
+diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.cpp b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.cpp
+index 32d041ce72043f4f03e3b7b24d2fad60ffe120b6..6b3b258df1b230ee89fedf4a4eb4c8d0c6c6e747 100644
+--- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.cpp
++++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.cpp
+@@ -369,7 +369,7 @@ AActor* ASurvivalCharacter::FindInteractionTarget(FHitResult* OutHit) const
+ /** Collects ordinary pickups or the intact materials from a harvest node. */
+ void ASurvivalCharacter::Interact()
+ {
+-    if(BuildPointer()) return;
++    if(BuildPointer() || Atlas || bTownPanel) return;
+     if(ForwardIntent(DzWorld::Intent::Interact)) return;
+     if(bInventoryOpen || !Inventory || !Vitals || Vitals->GetVitals().Health<=0.f) return;
+     if(RetryGear())return;
+@@ -693,7 +693,7 @@ void ASurvivalCharacter::SelectFour() { SelectSlot(3); }
+ /** Uses the selected consumable, including from the quick bar. */
+ void ASurvivalCharacter::UseSelected()
+ {
+-    if(bBuildMode || MenuVisible) return;
++    if(bBuildMode || MenuVisible || Atlas || bTownPanel) return;
+     if(ForwardIntent(DzWorld::Intent::Use,SelectedSlot,bInventoryOpen?1:0)) return;
+     if(StyleRow>=0) return;
+     if(!Inventory || !Vitals || Vitals->GetVitals().Health<=0.f) return;
+@@ -758,6 +758,7 @@ void ASurvivalCharacter::FieldInput()
+ {
+     auto* PC=Cast<APlayerController>(Controller);
+     if(!PC)return;
++    if(!Atlas)MapChoice.Focus=-1;
+     BeltPointer=!MenuVisible && !HeroSheetOpen && !bInventoryOpen && !bBuildMode && !bStartingStyle &&
+         !Atlas && !bTownPanel && PC->IsInputKeyDown(EKeys::LeftAlt);
+     const bool Capture=Atlas || bTownPanel || BeltPointer;
+@@ -795,9 +796,10 @@ bool ASurvivalCharacter::FieldPress()
+     const DzFieldUI::Mouse M{X,Y,float(W),float(H)};
+     if(Atlas){
+         const int Pick=M.Map();
+-        if(Pick>=0 && Pick<100)MapPin=Pick==MapPin?-1:Pick;
++        MapChoice.Focus=-1;
++        if(DzFieldUI::MapSelection::Cell(Pick))MapChoice.Toggle(Pick);
+         else if(Pick>=100 && Pick<=103)Survey=Survey==Pick-98?0:Pick-98;
+-        else if(Pick==104)Atlas=false;
++        else if(Pick==104){Atlas=false;FieldInput();}
+         else if(Pick==105)Survey=(Survey+1)%6;
+         return true;
+     }
+@@ -959,6 +961,9 @@ void ASurvivalCharacter::BuilderInput()
+ void ASurvivalCharacter::EscapeMenu()
+ {
+     if(HeroSheetOpen){ToggleHeroSheet();return;}
++    if(!MenuVisible && (Atlas || bTownPanel)){
++        Atlas=false;bTownPanel=false;FieldInput();return;
++    }
+     if(GetNetMode()!=NM_Standalone) return;
+     if(BuildPointer() && !MenuVisible){OpenPlans(false);return;}
+     MenuVisible=!MenuVisible;
+@@ -1753,6 +1758,31 @@ void ASurvivalCharacter::StopClimbVisual()
+ #include "Engine/StaticMesh.h"
+ #include "GameFramework/PlayerController.h"
+ 
++/** Use the same cell as the HUD. A stationary mouse must not steal arrow-key focus. */
++void ASurvivalCharacter::NavigateMap()
++{
++    const auto* PC=Cast<APlayerController>(Controller);
++    if(!PC || !Valley.IsValid() || !Vitals || Vitals->GetVitals().Health<=0.f)return;
++    float X=-1,Y=-1;
++    int Hover=-1;
++    if(PointerXY(X,Y)){
++        MapChoice.Pointer(X,Y);
++        int32 W=0,H=0;
++        PC->GetViewportSize(W,H);
++        Hover=DzFieldUI::Mouse{X,Y,float(W),float(H)}.Map();
++    }
++    const auto Press=[&](FKey K){return PC->WasInputKeyJustPressed(K);};
++    const int Dx=int(Press(EKeys::Right))-int(Press(EKeys::Left));
++    const int Dy=int(Press(EKeys::Down))-int(Press(EKeys::Up));
++    if(Dx || Dy){
++        const auto Here=GetActorLocation()-Valley->ValleyOrigin;
++        MapChoice.Step(Hover,DzFieldUI::MapSelection::Sector(Here.X,Here.Y),Dx,Dy);
++    }
++    if(Press(EKeys::Delete))MapChoice.Pin=-1;
++    else if(Press(EKeys::Enter) && !PC->IsInputKeyDown(EKeys::LeftAlt) && !PC->IsInputKeyDown(EKeys::RightAlt))
++        MapChoice.Toggle(MapChoice.Preview(Hover));
++}
++
+ /** Local showcase controls and two-link procedural limbs, in centimetres. */
+ void ASurvivalCharacter::DemoTick(float Dt)
+ {
+@@ -1767,8 +1797,9 @@ void ASurvivalCharacter::DemoTick(float Dt)
+     if(!IsValid(Inventory.Get())) return;
+     if(bBuildMode || !Free || MenuVisible) Atlas=false;
+     if(Valley.IsValid() && Free && !MenuVisible && !bBuildMode){
+-        if(Key(EKeys::M)) Atlas=!Atlas;
++        if(Key(EKeys::M)){Atlas=!Atlas;FieldInput();}
+         if(Key(EKeys::N)) Survey=(Survey+1)%6;
++        if(Atlas)NavigateMap();
+         if(Key(EKeys::U)) GatherLocal();
+     }
+     if(bBuildMode && Free){
+@@ -2474,7 +2505,7 @@ void ASurvivalCharacter::CheckHeroProgress()
+     if(Frame==86)FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/TEXT("Menu.png"),false,false);
+     if(Frame==90){MenuVisible=false;Atlas=true;Survey=2;}
+     if(Frame==94 && Atlas && Valley.IsValid())FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/TEXT("Mapa.png"),false,false);
+-    if(Frame==97){Atlas=false;Survey=0;ToggleStyle();}
++    if(Frame==106){Atlas=false;Survey=0;ToggleStyle();}
+     if(Frame==110)FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/TEXT("Kreator.png"),false,false);
+     if(Frame==114){ToggleInventory();ToggleBuild();OpenPlans(true);}
+     if(Frame==119)FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/TEXT("Budowa.png"),false,false);
+@@ -2521,9 +2552,23 @@ void ASurvivalCharacter::FieldQA(int32 Frame)
+     }
+     if(Frame==91)Click(610,345);
+     if(Frame==93)TestPointer=FVector2D(728,402);
+-    if(Frame==94)UE_LOG(LogTemp,Display,TEXT("FieldQA pin=%d"),MapPin);
++    if(Frame==94)UE_LOG(LogTemp,Display,TEXT("FieldQA pin=%d"),MapChoice.Pin);
+     if(Frame==95)Click(1030,465);
+     if(Frame==97)UE_LOG(LogTemp,Display,TEXT("FieldQA survey=%d"),Survey);
++    if(Frame==98 || Frame==100 || Frame==104){
++        if(Frame==104){Atlas=true;FieldInput();}
++        const FKey Key=Frame==98?EKeys::Right:Frame==100?EKeys::Enter:EKeys::Delete;
++        Event(Key,true);Event(Key,false);
++    }
++    if(Frame==102){
++        UE_LOG(LogTemp,Display,TEXT("MapQA focus=%d pin=%d survey=%d"),MapChoice.Focus,MapChoice.Pin,Survey);
++        FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/TEXT("MapaKlawiatura.png"),false,false);
++    }
++    if(Frame==103){
++        Atlas=false;FieldInput();
++        FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/TEXT("MapaTrop.png"),false,false);
++    }
++    if(Frame==106)UE_LOG(LogTemp,Display,TEXT("MapQA cleared=%d survey=%d"),int(MapChoice.Pin==-1),Survey);
+     if(Frame==126)Click(420,298);
+     if(Frame==128)Click(1240,670);
+     if(Frame==132)Click(1110,310);
+diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.h b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.h
+index a75a90b7942a8706324fe2850dac4dc06c522b06..a3409bf17f1a3ecbce502c4157d13c2c37dbf085 100644
+--- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.h
++++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.h
+@@ -15,6 +15,7 @@
+ #include "SurvivalPlayerFall.h"
+ #include "SurvivalPackDuel.h"
+ #include "SurvivalOrcVoice.h"
++#include "SurvivalMapSelection.h"
+ #include "SurvivalCharacter.generated.h"
+ 
+ class USceneComponent;
+@@ -58,6 +59,9 @@ class SURVIVALSTARTER_API ASurvivalCharacter : public ACharacter
+     int32 Strip=1;
+     bool Atlas=false;
+     int Survey=0;
++    DzFieldUI::MapSelection MapChoice;
++    /** Read map controls only in the open solo valley map. */
++    void NavigateMap();
+     bool PlanStrip(TArray<FVector>& Centers,FVector& Extent,FQuat& Rotation) const;
+     void PlaceStrip();
+     void GatherLocal();
+@@ -345,7 +349,7 @@ private:
+     /** Test a complete pointer gesture through the engine input queue. */
+     void FieldQA(int32 Frame);
+     bool BeltPointer=false,FieldCaptured=false;
+-    int32 DragFrom=-1,DragType=0,DragCount=0,MapPin=-1;
++    int32 DragFrom=-1,DragType=0,DragCount=0;
+     /** A held click is locked to the resource under the initial press. */
+     TWeakObjectPtr<AActor> HeldNode;
+     /** Repeat only after recovery while aim and equipment remain valid. */
+diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalMapSelection.h b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalMapSelection.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..d4b5b19280e926f29eea47b297eff94d058f1d47
+--- /dev/null
++++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalMapSelection.h
+@@ -0,0 +1,39 @@
++#pragma once
++#include "SurvivalValleyModel.h"
++
++namespace DzFieldUI {
++/** Local map navigation. A preview never changes the destination or the resource search. */
++struct MapSelection {
++    int Pin=-1, Focus=-1;
++    float LastX=-1.f, LastY=-1.f;
++
++    /** Match the HUD grid, with north at row zero and east on the right. */
++    static int Sector(double North,double East){
++        return (9-DzValley::Index(North))*10+DzValley::Index(East);
++    }
++    /** Exclude legend and close controls from sector actions. */
++    static bool Cell(int Id){return Id>=0 && Id<100;}
++    /** Keep keyboard focus while the physical mouse rests over another control. */
++    void Pointer(float X,float Y){
++        if(std::abs(X-LastX)>.5f || std::abs(Y-LastY)>.5f){
++            Focus=-1;
++            LastX=X; LastY=Y;
++        }
++    }
++    /** A keyboard selection has priority over a stationary pointer. */
++    int Preview(int Hover) const {return Cell(Focus)?Focus:Hover;}
++    /** Move at most one row and column. Edges stop movement instead of wrapping. */
++    void Step(int Hover,int Here,int Dx,int Dy){
++        const int Visible=Preview(Hover);
++        const int Start=Cell(Visible)?Visible:Cell(Pin)?Pin:Here;
++        if(!Cell(Start))return;
++        const int Row=std::clamp(Start/10+std::clamp(Dy,-1,1),0,9);
++        const int Col=std::clamp(Start%10+std::clamp(Dx,-1,1),0,9);
++        Focus=Row*10+Col;
++    }
++    /** Confirm either a clicked sector or the highlighted keyboard selection. */
++    void Toggle(int Id){
++        if(Cell(Id))Pin=Pin==Id?-1:Id;
++    }
++};
++}
+diff --git a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalValleyMap.cpp b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalValleyMap.cpp
+index eafaa9507f6659e3138e927b36762333579c9dbc..1f1ea634fe3609ea4b50025c41239e9c21651ec2 100644
+--- a/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalValleyMap.cpp
++++ b/unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalValleyMap.cpp
+@@ -48,25 +48,27 @@ void ASurvivalHUD::DrawValley(const ASurvivalCharacter& Hero)
+             FMath::Abs(Angle)>155.?TEXT("za tobą"):Angle>0?TEXT("w prawo"):TEXT("w lewo");
+         Guide+=FString::Printf(TEXT("   %.0f m   %s"),FMath::Sqrt(Best)/100.,Side);
+     } else if(Hero.Survey) Guide+=TEXT("   brak");
+-    const int Pin=Hero.MapPin;
+-    if(Pin>=0){
+-        const auto Target=FVector(Hub(9-Pin/10),Hub(Pin%10),0)-Here;
+-        const auto Turn=FRotator::NormalizeAxis(Target.Rotation().Yaw-View.Yaw);
+-        const TCHAR* Side=Target.Size2D()<250?TEXT("na miejscu"):FMath::Abs(Turn)<14?TEXT("prosto"):
+-            FMath::Abs(Turn)>155?TEXT("za tobą"):Turn>0?TEXT("w prawo"):TEXT("w lewo");
+-        if(!Hero.Atlas)Guide=FString::Printf(TEXT("Cel %c%d    %.0f m    %s"),'A'+Pin%10,Pin/10+1,Target.Size2D()/100.,Side);
+-    }
++    const int Pin=Hero.MapChoice.Pin;
+     if(!Hero.Atlas){
+-        LedgerBox(Ink,Canvas->SizeX*.5f-193,18,386,48);
+-        LedgerText(FString::Printf(TEXT("Sektor %s    M  Mapa    U  Zbieraj    N  %+.0f m    E  %+.0f m"),*Sector,Here.X/100.,Here.Y/100.),Paper,Canvas->SizeX*.5f-172,24);
+-        LedgerText(Guide,Gold,Canvas->SizeX*.5f-172,44);
++        const float Left=Canvas->SizeX*.5f-172;
++        const bool Both=Pin>=0 && Hero.Survey!=0;
++        LedgerBox(Ink,Left-21,18,386,Both?68:48);
++        LedgerText(FString::Printf(TEXT("Sektor %s    M  Mapa    U  Zbieraj    N  %+.0f m    E  %+.0f m"),*Sector,Here.X/100.,Here.Y/100.),Paper,Left,24);
++        if(Pin>=0){
++            const auto Target=FVector(Hub(9-Pin/10),Hub(Pin%10),0)-Here;
++            const auto Turn=FRotator::NormalizeAxis(Target.Rotation().Yaw-View.Yaw);
++            const TCHAR* Side=Target.Size2D()<250?TEXT("na miejscu"):FMath::Abs(Turn)<14?TEXT("prosto"):
++                FMath::Abs(Turn)>155?TEXT("za tobą"):Turn>0?TEXT("w prawo"):TEXT("w lewo");
++            LedgerText(FString::Printf(TEXT("Cel %c%d    %.0f m    %s"),'A'+Pin%10,Pin/10+1,Target.Size2D()/100.,Side),Gold,Left,44);
++        }
++        if(Pin<0 || Both)LedgerText(Guide,Both?DzTree::Patina:Gold,Left,Both?64:44);
+         return;
+     }
+     DrawRect(FLinearColor(.001f,.005f,.008f,.72f),0,0,Canvas->SizeX,Canvas->SizeY);
+     LedgerBox(Ink,X-35*S,Y-38*S,876*S,636*S);
+     float MX=-1,MY=-1;
+     Hero.PointerXY(MX,MY);
+-    const int Hover=DzFieldUI::Mouse{MX,MY,float(Canvas->SizeX),float(Canvas->SizeY)}.Map();
++    const int Hover=Hero.MapChoice.Preview(DzFieldUI::Mouse{MX,MY,float(Canvas->SizeX),float(Canvas->SizeY)}.Map());
+     Box(538,-9,1,540,DzTree::Wire);
+     Stamp(20,X+785*S,Y+25*S,75*S,Gold);
+     Stamp(23,X+260*S,Y-30*S,26*S,Gold);
+@@ -92,6 +94,7 @@ void ASurvivalHUD::DrawValley(const ASurvivalCharacter& Hero)
+             if(Over)Stamp(28,X+(A*D+26)*S,Y+(B*D+26)*S,90*S,DzTree::Patina);
+             if(Pin==10*B+A || Over)Stamp(29,X+(A*D+26)*S,Y+(B*D+26)*S,51*S,Over?DzTree::Patina:Gold);
+             Symbol(Kind(F,A),A*D+26,B*D+26);
++            if(Pin==10*B+A)Stamp(23,X+(A*D+43)*S,Y+(B*D+9)*S,17*S,Gold);
+         }
+     }
+     Box(259,0,1,W,DzTree::Wire);Box(0,259,W,1,DzTree::Wire);
+@@ -136,17 +139,19 @@ void ASurvivalHUD::DrawValley(const ASurvivalCharacter& Hero)
+         const auto Delta=FVector(Hub(9-R),Hub(C),0)-Here;
+         Label(FString::Printf(TEXT("%c%d   •   %s"),'A'+C,R+1,Names[Kind(9-R,C)]),550,410,1.08f,Gold);
+         Label(FString::Printf(TEXT("Do środka sektora   %.0f m"),Delta.Size2D()/100.),550,436,1,Paper);
+-        Label(Hover==Pin?TEXT("LPM   Usuń cel"):TEXT("LPM   Wyznacz cel"),550,462,1,DzTree::Patina);
++        const TCHAR* Select=Hero.MapChoice.Focus>=0?TEXT("Enter"):TEXT("Enter / LPM");
++        Label(FString::Printf(TEXT("%s   %s"),Select,Hover==Pin?TEXT("Usuń cel"):TEXT("Wyznacz cel")),550,462,1,DzTree::Patina);
+     }else{
+         const TCHAR* Help[]={TEXT("Sosny   •   Ścinaj toporem"),TEXT("Skały   •   Wydobywaj kilofem"),
+             TEXT("Żelazo   •   Wydobywaj kilofem"),TEXT("Miedź   •   Wydobywaj kilofem")};
+         Label(Hover>=100 && Hover<=103?Help[Hover-100]:TEXT("LPM   Wskaż sektor lub zasób"),550,410,.94f,Paper);
+         Label(Hover>=100 && Hover<=103?TEXT("LPM   Śledź zasób lub wyłącz trop"):Hover==105?TEXT("Kliknij, aby zmienić trop"):TEXT("U   Zbierz w promieniu 2,5 m"),550,436,.94f,Paper);
+-        Label(Pin<0?FString(TEXT("Kliknij pole, aby dodać cel")):FString::Printf(TEXT("Cel   %c%d    •    Kliknij ponownie, by usunąć"),'A'+Pin%10,Pin/10+1),550,462,.86f,Gold);
++        Label(Pin<0?FString(TEXT("Wybierz sektor strzałkami")):FString::Printf(TEXT("Cel   %c%d    •    Del   Usuń cel"),'A'+Pin%10,Pin/10+1),550,462,.95f,Gold);
+     }
+     Box(544,493,281,30,Hover==105?DzTree::Wire:DzTree::Shadow);
+     Label(Guide,550,500,FMath::Min(.94f,31.f/FMath::Max(1,Guide.Len())),Gold);
+-    Label(TEXT("Północ u góry     /     1 pole = 100 m"),0,544,1,Paper);
++    Label(TEXT("Strzałki   Wybór     •     Enter   Ustaw / usuń cel     •     Del   Usuń cel"),0,539,.94f,Paper);
++    Label(TEXT("Północ u góry     /     1 pole = 100 m"),0,563,.93f,Gold);
+     if(Hover==104)Box(542,534,270,44,DzTree::Wire);
+-    Label(TEXT("M / PPM    Zamknij mapę"),550,544,1.05f,Gold);
++    Label(TEXT("M / Esc / PPM    Zamknij mapę"),550,544,1.f,Gold);
+ }
+diff --git a/unreal/SurvivalStarter/tests/portable/chapter_fixture.h b/unreal/SurvivalStarter/tests/portable/chapter_fixture.h
+index c37647ea99fbcea9f174553ddd4b1375eadbb59e..b70c32ce804934242db30df8705f8774a14865f3 100644
+--- a/unreal/SurvivalStarter/tests/portable/chapter_fixture.h
++++ b/unreal/SurvivalStarter/tests/portable/chapter_fixture.h
+@@ -2,11 +2,23 @@
+ #include "../../Source/SurvivalStarter/SurvivalWorldModel.h"
+ #include <cassert>
+ 
++/** Rebuild a v5 fixture by removing precisely the v8 hero payload after the world records. */
++inline DzWorld::Stream VersionFive(DzWorld::Snapshot S) {
++    DzWorld::Stream Data, Hero;
++    assert(S.Save(Data) && Data.Words.front()==8);
++    S.Hero.Transfer(Hero,8);
++    assert(Hero.Good && Hero.Words.size()==17 && Data.Words.size()>Hero.Words.size());
++    const auto Tail=Data.Words.end()-Hero.Words.size();
++    assert(std::equal(Hero.Words.begin(),Hero.Words.end(),Tail));
++    Data.Words.erase(Tail,Data.Words.end());
++    Data.Words.front()=5;
++    return Data;
++}
++
+ /** Recreate the v1-v3 chapter layout for fixtures with plain buildings and no drops or nodes. */
+-static DzWorld::Stream LegacyChapter(DzWorld::Snapshot S,int Version) {
++inline DzWorld::Stream LegacyChapter(DzWorld::Snapshot S,int Version) {
+     assert(Version>=1 && Version<=3 && S.Objects[1].empty() && S.Objects[2].empty());
+-    DzWorld::Stream Data;
+-    assert(S.Save(Data) && Data.Words[0]==5);
++    auto Data=VersionFive(S);
+     auto& W=Data.Words;
+     W[0]=Version;
+     W.erase(W.begin()+1); // No builder kit field until v4.
+diff --git a/unreal/SurvivalStarter/tests/portable/check_valley_battle.py b/unreal/SurvivalStarter/tests/portable/check_valley_battle.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..d42ee3bef88c6d6f0b709c988a4f76e130a36f1d
+--- /dev/null
++++ b/unreal/SurvivalStarter/tests/portable/check_valley_battle.py
+@@ -0,0 +1,79 @@
++"""Verify one -DZOrcs -DZValleyBattle recording from a clean Saved/ValleyBattle."""
++import argparse
++from pathlib import Path
++import re
++import struct
++import zlib
++
++
++def frame_size(path):
++    """Check PNG chunk integrity and read the dimensions without an image library."""
++    data = path.read_bytes()
++    if not data.startswith(b'\x89PNG\r\n\x1a\n'):
++        raise ValueError(f'Bad PNG signature in {path.name}')
++    pos, size, pixels = 8, None, False
++    while pos + 12 <= len(data):
++        length, tag = struct.unpack_from('>I4s', data, pos)
++        end = pos + 8 + length
++        if end + 4 > len(data) or zlib.crc32(data[pos+4:end]) != struct.unpack_from('>I', data, end)[0]:
++            raise ValueError(f'Damaged PNG chunk in {path.name}')
++        if pos == 8 and tag == b'IHDR' and length == 13:
++            size = struct.unpack_from('>II', data, pos + 8)
++        if tag == b'IDAT' and length:
++            pixels = True
++        pos = end + 4
++        if tag == b'IEND':
++            if size and min(size) > 0 and pixels and not length and pos == len(data):
++                return size
++            break
++    raise ValueError(f'Incomplete frame {path.name}')
++
++
++def check(log, folder):
++    """Match the actual fighters, armour, voice events and PCM length to the frame sequence."""
++    text = log.read_text(encoding='utf-8-sig', errors='replace')
++    if re.search(r'Fatal error|Assertion failed|Ensure condition failed|Failed to compile Material|'
++                 r'Shader compilation failures|ValleyLive start failed|Cannot write OrcVoices', text):
++        raise ValueError('Engine or capture error in log')
++    start = 'ValleyLive START guards=3'
++    ends = re.findall(r'ValleyLive END frames=(\d+) guards=(\d+) hp=(-?\d+)', text)
++    if text.count(start) != 1 or len(ends) != 1 or text.index(start) > text.index('ValleyLive END'):
++        raise ValueError('Expected one complete 1v3 fight')
++    frames, remaining, hp = map(int, ends[0])
++    if not 0 < frames <= 1800 or remaining > 3 or (remaining and hp > 0):
++        raise ValueError('Fight did not reach an outcome')
++    for rank, finish in enumerate(('Iron', 'Hide', 'Bronze')):
++        item = 39 + 3 * rank
++        if not re.search(rf'SculptOrc active rank={rank} vertices=[1-9]\d*', text):
++            raise ValueError(f'Missing sculpt for rank {rank}')
++        if (f'OrcKit render rank={rank} item={item} sections=3' not in text or
++                not re.search(rf'Armour finish item={item} material=M_DZPatina{finish}\b', text)):
++            raise ValueError(f'Missing {finish} armour')
++    fight = text.split(start)[1].split('ValleyLive END')[0]
++    onsets = re.findall(r'OrcVoice onset=(\d+) rank=[012] cue=[123] samples=[1-9]\d*', fight)
++    if not any(int(t) < frames for t in onsets):
++        raise ValueError('No recorded voice event')
++    names = {f'valley{i:05}.png' for i in range(frames)}
++    differences = names ^ {p.name for p in folder.glob('valley*.png')}
++    if differences:
++        raise ValueError('Missing or stale frame ' + min(differences))
++    if len({frame_size(folder / name) for name in names}) != 1:
++        raise ValueError('Frame dimensions changed')
++    audio = folder / 'OrcVoices.pcm'
++    if audio.stat().st_size != frames * (48000 // 25) * 2 * 2:
++        raise ValueError('Expected 1920 stereo S16LE samples per frame')
++    if not any(audio.read_bytes()):
++        raise ValueError('Silent recording')
++    return frames, remaining, hp
++
++
++if __name__ == '__main__':
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument('log', type=Path)
++    parser.add_argument('folder', type=Path)
++    args = parser.parse_args()
++    try:
++        count, guards, health = check(args.log, args.folder)
++    except (ValueError, OSError) as exc:
++        parser.exit(1, f'FAIL {exc}\n')
++    print(f'PASS capture only, {count} frames at 25 fps, guards={guards}, player HP={health}')
+diff --git a/unreal/SurvivalStarter/tests/portable/iron_orc_test.cpp b/unreal/SurvivalStarter/tests/portable/iron_orc_test.cpp
+index cc1f50d1ca562e324f81b09d17e10dcfd1af80ef..913be18ae940530781b681827a1fef04a16a5a45 100644
+--- a/unreal/SurvivalStarter/tests/portable/iron_orc_test.cpp
++++ b/unreal/SurvivalStarter/tests/portable/iron_orc_test.cpp
+@@ -2,13 +2,11 @@
+ #include "SurvivalSentinelMesh.h"
+ #include "SurvivalIronOrc.h"
+ #include <cassert>
+-#include <fstream>
+-#include <iterator>
++#include "orc_fixture.h"
+ using namespace DzIron;
+ /** Reject truncated and corrupted payloads and exercise all imported vertices in live and fallen poses. */
+ int main(){
+-    std::ifstream file("Content/IronOrc.dzb",std::ios::binary);
+-    std::vector<uint8_t> data((std::istreambuf_iterator<char>(file)),{});
++    auto data=ReadIronOrcFixture();
+     Bust bust;
+     assert(!bust.load(nullptr,0) && !data.empty());
+     assert(!bust.load(data.data(),data.size()-1));
+diff --git a/unreal/SurvivalStarter/tests/portable/map_win64.py b/unreal/SurvivalStarter/tests/portable/map_win64.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..2d2b2700205a8068f056cc058d407554321b8a28
+--- /dev/null
++++ b/unreal/SurvivalStarter/tests/portable/map_win64.py
+@@ -0,0 +1,85 @@
++"""Run the two packaged HeroQA sessions in a fresh test build. Never install a build."""
++import argparse
++from hashlib import sha256
++from pathlib import Path
++import re
++import subprocess
++
++from check_valley_battle import frame_size
++
++SCREENS = ('Mapa.png', 'MapaKlawiatura.png', 'MapaTrop.png')
++
++
++def verify(log, reload):
++    """Match controller events in order, preserving the previous inventory and trading checks."""
++    if re.search(r'Fatal error|Assertion failed|Ensure condition failed|Shader compilation failures', log):
++        raise ValueError('Engine error in HeroQA')
++    markers = [
++        f'TreeMouseQA ok=1 reload={reload}', f'TraitsQA ok=1 reload={reload}',
++        f'DZHeroQA ok=1 reload={reload} xp=90 level=10 wood=6',
++        'FieldQA belt=1 slot=2', 'FieldQA moved=1', 'FieldQA rejected=1', 'LedgerQA pack=1 slot=0',
++        'FieldQA swapped=1', 'FieldQA pin=34', 'FieldQA survey=4',
++        'MapQA focus=35 pin=35 survey=4', 'MapQA cleared=1 survey=4',
++        'MarketQA sale boards=7 coins=12 food=6', 'MarketQA buy boards=7 coins=9 food=7',
++    ]
++    cursor = 0
++    for marker in markers:
++        match = re.compile(re.escape(marker) + r'(?!\d)').search(log, cursor)
++        if not match:
++            raise ValueError(f'Missing or out of order: {marker}')
++        cursor = match.end()
++
++
++def collect(saved, phase):
++    """Find the current run's three captures, including UE's nested screenshot folder."""
++    seen = set()
++    captures = []
++    for name in SCREENS:
++        found = list(saved.rglob(name))
++        if len(found) != 1:
++            raise ValueError(f'Expected exactly one {name}, found {len(found)}')
++        image = found[0]
++        if image.is_symlink() or saved.resolve() not in image.resolve().parents:
++            raise ValueError(f'Unexpected screenshot path for {name}')
++        if image.stat().st_size < 4096 or frame_size(image) != (1600, 900):
++            raise ValueError(f'Incomplete screenshot or unexpected resolution in {name}')
++        digest = sha256(image.read_bytes()).digest()
++        if digest in seen:
++            raise ValueError(f'Repeated screenshot in {name}')
++        seen.add(digest)
++        captures.append((image, phase / name))
++    for source, target in captures:
++        source.rename(target)
++
++
++def run(windows):
++    """Keep both captures outside the release. Reject old QA saves and stale screenshots."""
++    project = windows.resolve() / 'SurvivalStarter'
++    exe = project / 'Binaries/Win64/SurvivalStarter.exe'
++    saved = project / 'Saved'
++    output = windows.resolve().parent / 'MapQA'
++    if not exe.is_file() or saved.exists() or output.exists():
++        raise ValueError('Expected a fresh Windows build with no Saved or previous MapQA directory')
++    output.mkdir()
++    for reload in (0, 1):
++        phase = output / ('load' if reload else 'new')
++        phase.mkdir()
++        log = phase / 'HeroQA.log'
++        args = [str(exe), '/Game/Maps/SurvivalMap', '-Dolina1000', '-DZOrcs', '-DZCheck',
++                '-DZHeroQA', '-dx11', '-RenderOffscreen', '-unattended', '-nosound',
++                '-windowed', '-ResX=1600', '-ResY=900', f'-abslog={log}']
++        if reload:
++            args.append('-DZHeroLoad')
++        subprocess.run(args, cwd=exe.parent, check=True, timeout=300)
++        verify(log.read_text(encoding='utf-8-sig', errors='replace'), reload)
++        collect(saved, phase)
++        print(f'PASS HeroQA reload={reload}. Review screenshots in {phase}')
++
++
++if __name__ == '__main__':
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument('windows', type=Path)
++    try:
++        run(parser.parse_args().windows)
++    except (ValueError, OSError, subprocess.SubprocessError) as error:
++        parser.exit(1, f'FAIL {error}\n')
+diff --git a/unreal/SurvivalStarter/tests/portable/orc_acting_test.cpp b/unreal/SurvivalStarter/tests/portable/orc_acting_test.cpp
+index b1c7d00e7733ac30597b0449c288b52ec5121a21..f6177518dc28b61c8feb31b1bf322b503b64abc2 100644
+--- a/unreal/SurvivalStarter/tests/portable/orc_acting_test.cpp
++++ b/unreal/SurvivalStarter/tests/portable/orc_acting_test.cpp
+@@ -1,8 +1,7 @@
+ #include "SurvivalOrcActing.h"
+ #include "SurvivalSentinelMesh.h"
+ #include <cassert>
+-#include <fstream>
+-#include <iterator>
++#include "orc_fixture.h"
+ using namespace DzIron;
+ /** Verify onset, interruption, a clean parry, healing, recovery and relaxation on death. */
+ static void channels(){
+@@ -40,8 +39,7 @@ static void attachments(){
+ /** Exercise all sparse targets through live combat and prone skinning on the licensed mesh. */
+ int main(){
+     channels();attachments();
+-    std::ifstream file("Content/IronOrc.dzb",std::ios::binary);
+-    std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(file)),{});
++    auto bytes=ReadIronOrcFixture();
+     for(int rank=0;rank<3;rank++){
+         Bust b;assert(b.load(bytes.data(),bytes.size()));sculpt(b,rank);
+         auto shapes=prepareFace(b,rank);
+diff --git a/unreal/SurvivalStarter/tests/portable/orc_armour_test.cpp b/unreal/SurvivalStarter/tests/portable/orc_armour_test.cpp
+index fd5a8650cc0d943e51c46f7f9f9e33c93a6bb507..1ff34a9866701fe9398a1a5c94c683b898787ba3 100644
+--- a/unreal/SurvivalStarter/tests/portable/orc_armour_test.cpp
++++ b/unreal/SurvivalStarter/tests/portable/orc_armour_test.cpp
+@@ -3,8 +3,7 @@
+ #include "SurvivalWorldModel.h"
+ #include "SurvivalOrcFaces.h"
+ #include <cassert>
+-#include <fstream>
+-#include <iterator>
++#include "orc_fixture.h"
+ #include <cstdio>
+ using SurvivalInventory::Item;
+ /** Check the item boundaries, initial kits, breakage and reserve transfer without duplication. */
+@@ -56,8 +55,7 @@ static void exchange(){
+ /** Partition all source triangles, then validate the remaining head and three equipment buffers. */
+ static void sections(){
+     using namespace DzKit;
+-    std::ifstream file("Content/IronOrc.dzb",std::ios::binary);
+-    std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(file)),{});
++    auto bytes=ReadIronOrcFixture();
+     Bust body;assert(body.load(bytes.data(),bytes.size()));
+     const auto total=body.faces.size();Sections layers;layers.separate(body);
+     auto count=body.faces.size();
+diff --git a/unreal/SurvivalStarter/tests/portable/orc_faces_test.cpp b/unreal/SurvivalStarter/tests/portable/orc_faces_test.cpp
+index 2c6904cc3e7393cd72ebe2fd4b762bd84e4f7bf6..8f0e2ed5742edd91106e8a8292fbd5f4a885d60e 100644
+--- a/unreal/SurvivalStarter/tests/portable/orc_faces_test.cpp
++++ b/unreal/SurvivalStarter/tests/portable/orc_faces_test.cpp
+@@ -1,13 +1,11 @@
+ #include "SurvivalOrcFaces.h"
+-#include <fstream>
+-#include <iterator>
++#include "orc_fixture.h"
+ #include <cassert>
+ #include <cstdio>
+ using namespace DzIron;
+ /** Exercise the three brushes, UV refinement and animated tangent frames on production geometry. */
+ int main(){
+-    std::ifstream file("Content/IronOrc.dzb",std::ios::binary);
+-    std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(file)),{});
++    auto bytes=ReadIronOrcFixture();
+     assert(bell(0,1)==1 && bell(3,1)<.01f);
+     assert(skullMask({15,0,78})==1 && skullMask({10,25,78})==0);
+     V crowns[3]{};
+diff --git a/unreal/SurvivalStarter/tests/portable/orc_fixture.h b/unreal/SurvivalStarter/tests/portable/orc_fixture.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..819a222019d69461bd059b3ad540495fd4c77c9c
+--- /dev/null
++++ b/unreal/SurvivalStarter/tests/portable/orc_fixture.h
+@@ -0,0 +1,17 @@
++#pragma once
++#include <cstdint>
++#include <filesystem>
++#include <fstream>
++#include <iterator>
++#include <stdexcept>
++#include <vector>
++
++/** Read the shipped bust relative to this fixture, also when run from Saved/PortableTests. */
++inline std::vector<std::uint8_t> ReadIronOrcFixture()
++{
++    const auto project = std::filesystem::path(__FILE__).parent_path().parent_path().parent_path();
++    const auto path = project / "Content" / "IronOrc.dzb";
++    std::ifstream input(path, std::ios::binary);
++    if (!input) throw std::runtime_error("Cannot open orc fixture " + path.string());
++    return std::vector<std::uint8_t>(std::istreambuf_iterator<char>(input), {});
++}
+diff --git a/unreal/SurvivalStarter/tests/portable/test_map_win64.py b/unreal/SurvivalStarter/tests/portable/test_map_win64.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..d4ade3013b84db1340d215c06a8469d3729c4efa
+--- /dev/null
++++ b/unreal/SurvivalStarter/tests/portable/test_map_win64.py
+@@ -0,0 +1,105 @@
++"""Synthetic runner fixtures. These tests do not represent a Win64 run."""
++from pathlib import Path
++import tempfile
++import unittest
++from unittest.mock import patch
++
++import map_win64
++
++
++def log(reload):
++    """Provide an isolated sample of the markers emitted by the game."""
++    return f"""TreeMouseQA ok=1 reload={reload}
++TraitsQA ok=1 reload={reload}
++DZHeroQA ok=1 reload={reload} xp=90 level=10 wood=6
++FieldQA belt=1 slot=2
++FieldQA moved=1
++FieldQA rejected=1
++LedgerQA pack=1 slot=0
++FieldQA swapped=1
++FieldQA pin=34
++FieldQA survey=4
++MapQA focus=35 pin=35 survey=4
++MapQA cleared=1 survey=4
++MarketQA sale boards=7 coins=12 food=6
++MarketQA buy boards=7 coins=9 food=7
++"""
++
++
++class MapQA(unittest.TestCase):
++    """Test acceptance criteria and isolation of the two runs."""
++
++    def test_checkpoints(self):
++        """Refuse a lost trail, stale pin, wrong reload flag, crash or reversed trade."""
++        map_win64.verify(log(0), 0)
++        map_win64.verify(log(1), 1)
++        for bad in (log(1), log(0)+'Fatal error', log(0).replace('survey=4','survey=40'),
++                    log(0).replace('pin=35','pin=34'), log(0).replace('cleared=1','cleared=0'),
++                    log(0).replace('MarketQA sale','MarketQA buy')):
++            with self.assertRaises(ValueError):
++                map_win64.verify(bad, 0)
++
++    def test_bad_captures(self):
++        """Reject missing, ambiguous, tiny, wrong-size and repeated images before moving any."""
++        with tempfile.TemporaryDirectory() as tmp:
++            saved = Path(tmp) / 'Saved'
++            phase = Path(tmp) / 'output'
++            saved.mkdir()
++            phase.mkdir()
++            first, second, third = [saved / name for name in map_win64.SCREENS]
++            with patch('map_win64.frame_size', return_value=(1600,900)) as size:
++                for f in (first, second):
++                    f.write_bytes(f.name.encode() * 5000)
++                with self.assertRaisesRegex(ValueError, 'found 0'):
++                    map_win64.collect(saved, phase)
++                third.write_bytes(b'bad')
++                with self.assertRaisesRegex(ValueError, 'Incomplete'):
++                    map_win64.collect(saved, phase)
++                third.write_bytes(second.read_bytes())
++                with self.assertRaisesRegex(ValueError, 'Repeated'):
++                    map_win64.collect(saved, phase)
++                third.write_bytes(b'c' * 5000)
++                (saved / 'Screenshots').mkdir()
++                (saved / 'Screenshots' / third.name).touch()
++                with self.assertRaisesRegex(ValueError, 'found 2'):
++                    map_win64.collect(saved, phase)
++                size.return_value = (1280,720)
++                with self.assertRaisesRegex(ValueError, 'resolution'):
++                    map_win64.collect(saved, phase)
++                self.assertEqual(list(phase.iterdir()), [])
++
++    def test_two_processes(self):
++        """Check command flags, separate capture folders and refusal to reuse a live build."""
++        with tempfile.TemporaryDirectory() as tmp:
++            root = Path(tmp)
++            windows = root / 'Windows'
++            project = windows / 'SurvivalStarter'
++            exe = project / 'Binaries/Win64/SurvivalStarter.exe'
++            exe.parent.mkdir(parents=True)
++            exe.touch()
++            saved = project / 'Saved'
++            saved.mkdir()
++            with self.assertRaises(ValueError):
++                map_win64.run(windows)
++            saved.rmdir()
++
++            def simulate(args, **opts):
++                """Write marker files only. The PNG reader is tested separately."""
++                self.assertEqual(opts['cwd'], exe.parent)
++                self.assertIn('-DZHeroQA', args)
++                self.assertIn('-DZCheck', args)
++                mode = int('-DZHeroLoad' in args)
++                dest = Path(next(a.split('=',1)[1] for a in args if a.startswith('-abslog=')))
++                dest.write_text(log(mode))
++                tree = saved / 'Screenshots' / 'Windows' if mode else saved
++                tree.mkdir(exist_ok=True, parents=True)
++                for name in map_win64.SCREENS:
++                    self.assertFalse((saved/name).exists())
++                    (tree/name).write_bytes((str(mode) + name).encode() * 5000)
++
++            with patch('map_win64.subprocess.run', side_effect=simulate), \
++                 patch('map_win64.frame_size', return_value=(1600,900)), patch('builtins.print'):
++                map_win64.run(windows)
++            for mode, phase in enumerate(('new','load')):
++                for name in map_win64.SCREENS:
++                    self.assertEqual((root/'MapQA'/phase/name).read_bytes(), (str(mode) + name).encode() * 5000)
+diff --git a/unreal/SurvivalStarter/tests/portable/test_startup.py b/unreal/SurvivalStarter/tests/portable/test_startup.py
+index d804834ce7b0defda73121965e0711288c916e92..bae1feb49983876d4d6ee4973cf62070fa7e35c3 100644
+--- a/unreal/SurvivalStarter/tests/portable/test_startup.py
++++ b/unreal/SurvivalStarter/tests/portable/test_startup.py
+@@ -17,10 +17,15 @@ class StartupTest(unittest.TestCase):
+         methods = "\n".join(re.search(r"void ASurvivalCharacter::"+name+r"\(\)\n\{.*?\n\}", SOURCE, re.S).group(0).replace("ASurvivalCharacter::","") for name in ("StartCreator","EnterWorld"))
+         stub = """
+ #include <cassert>
++#include <string_view>
+ constexpr int NM_Standalone=0;
+ #define TEXT(x) x
+ struct FCommandLine { static const char* Get(){return "";} };
+-struct FParse { static bool Param(const char*,const char*){return false;} };
++struct FParse {
++    static inline std::string_view flag;
++    /** Simulate a single launch option for each session. */
++    static bool Param(const char*,const char* key){return flag==key;}
++};
+ using APlayerController=int;
+ /** Model a nullable controller. */
+ template<class T> bool Cast(bool value){return value;}
+@@ -32,6 +37,14 @@ struct UGameplayStatics {
+     static bool SetGamePaused(void*,bool on){paused=on;return true;}
+ };
+ struct Session {
++    struct ValleyRef {
++        bool valid=false;
++        /** The arena needs an active valley. */
++        bool IsValid() const{return valid;}
++    } Valley;
++    int arenas=0,closes=0;
++    /** Arena setup must follow the creator and only happen once. */
++    void PrepareArena(){assert(closes==1 && !bStylePaused);++arenas;}
+     bool MenuVisible=false,bBuildMode=false,pointer=false;
+     int MenuSelection=2,FocusRecipe=7,menu=-1,recipe=-1,clicks=0;
+     void MenuAction(int i){menu=i;}
+@@ -47,7 +60,7 @@ struct Session {
+     /** Count writes only. */
+     void StyleConfig(bool save){saves+=save;}
+     /** Confirm closure happens after the editor releases input. */
+-    void ToggleInventory(){assert(!bStartingStyle && StyleRow==-1 && saves==1);}
++    void ToggleInventory(){assert(!bStartingStyle && StyleRow==-1);++closes;}
+ """ + methods + """
+ };
+ /** Simulate one session and repeated input. */
+@@ -63,7 +76,20 @@ int main(){
+     s.mode=0;s.StartCreator();s.StartCreator();
+     assert(s.opens==1 && s.bStartingStyle && UGameplayStatics::paused);
+     s.bPortrait=true;s.EnterWorld();s.EnterWorld();s.StartCreator();
+-    assert(s.saves==1 && !s.bPortrait && !UGameplayStatics::paused && s.opens==1);
++    assert(s.saves==1 && !s.bPortrait && !UGameplayStatics::paused && s.opens==1 && s.closes==1);
++    for(auto flag:{"DuelArena","DZValleyBattle","DZCheck",""}){
++        FParse::flag=flag;
++        const bool automated=FParse::flag=="DZValleyBattle" || FParse::flag=="DZCheck";
++        for(bool valley:{false,true}){
++            Session run;
++            run.Controller=true;run.Valley.valid=valley;
++            run.StartCreator();
++            assert(UGameplayStatics::paused==!automated);
++            run.EnterWorld();run.EnterWorld();
++            assert(!UGameplayStatics::paused && run.saves==int(!automated) && run.closes==1);
++            assert(run.arenas==int(valley && FParse::flag=="DuelArena"));
++        }
++    }
+     UGameplayStatics::paused=true;
+     Session other;other.Controller=true;other.StartCreator();other.EnterWorld();
+     assert(UGameplayStatics::paused);
+diff --git a/unreal/SurvivalStarter/tests/portable/test_tree_wind.py b/unreal/SurvivalStarter/tests/portable/test_tree_wind.py
+index b01660a197b8bc1b17ba34a3e060336ebdef81cd..c29df732d0a65aceb6a822f4cbb520814a79767c 100644
+--- a/unreal/SurvivalStarter/tests/portable/test_tree_wind.py
++++ b/unreal/SurvivalStarter/tests/portable/test_tree_wind.py
+@@ -27,9 +27,14 @@ class WindTests(unittest.TestCase):
+     def test_commandlet_renderer(self):
+         """The UE 5.9 material compiler needs a renderer even for a headless cook."""
+         build=(ROOT/'Build-Demo8.ps1').read_text(encoding='utf-8')
+-        invocation,=[line.lower() for line in build.splitlines() if '-run=pythonscript' in line.lower()]
+-        self.assertIn('-allowcommandletrendering',invocation)
+-        self.assertNotIn('-nullrhi',invocation)
++        imports=[line.lower() for line in build.splitlines() if '-run=pythonscript' in line.lower()]
++        self.assertTrue(any('-script=$windscript' in line for line in imports))
++        self.assertTrue(any('-script=$source' in line and '-dzorcs' in line for line in imports))
++        for invocation in imports:
++            with self.subTest(invocation=invocation):
++                self.assertIn('-allowcommandletrendering',invocation)
++                self.assertIn('-renderoffscreen',invocation)
++                self.assertNotIn('-nullrhi',invocation)
+ 
+     def test_brood_material(self):
+         """Check the two creature channels and prevent saving a disconnected shader."""
+diff --git a/unreal/SurvivalStarter/tests/portable/test_valley_battle.py b/unreal/SurvivalStarter/tests/portable/test_valley_battle.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..73956ddc290696ed976f1668ef174fccc1c61646
+--- /dev/null
++++ b/unreal/SurvivalStarter/tests/portable/test_valley_battle.py
+@@ -0,0 +1,62 @@
++"""Synthetic file fixtures exercise the validator only, never Unreal gameplay."""
++import struct
++import tempfile
++from pathlib import Path
++import unittest
++import zlib
++
++from check_valley_battle import check
++
++
++def chunk(tag, data):
++    """Build one valid PNG chunk for a one-pixel parser fixture."""
++    return struct.pack('>I', len(data)) + tag + data + struct.pack('>I', zlib.crc32(tag+data))
++
++
++class CaptureTest(unittest.TestCase):
++    """Do not let a successful process exit conceal missing game assets or output."""
++
++    def setUp(self):
++        """Write a minimal matched log, sequence and PCM buffer."""
++        tmp = tempfile.TemporaryDirectory()
++        self.addCleanup(tmp.cleanup)
++        self.root = Path(tmp.name)
++        self.log = self.root / 'test.log'
++        self.text = ''.join(
++            f'SculptOrc active rank={i} vertices=39567\nOrcKit render rank={i} item={39+3*i} sections=3\n'
++            f'Armour finish item={39+3*i} material=M_DZPatina{kind}\n'
++            for i, kind in enumerate(('Iron', 'Hide', 'Bronze')))
++        self.text += ('ValleyLive START guards=3\nOrcVoice onset=0 rank=0 cue=1 samples=32000\n'
++                      'ValleyLive END frames=2 guards=0 hp=83\n')
++        self.log.write_text(self.text)
++        self.png = (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>II5B',1,1,8,2,0,0,0))
++                    + chunk(b'IDAT', zlib.compress(bytes(4))) + chunk(b'IEND', b''))
++        for i in range(2):
++            (self.root / f'valley{i:05}.png').write_bytes(self.png)
++        self.audio = self.root / 'OrcVoices.pcm'
++        self.audio.write_bytes(b'\x01\x00' * 7680)
++
++    def test_log(self):
++        """Accept both outcomes and reject a partial or fallback run."""
++        self.assertEqual(check(self.log, self.root), (2, 0, 83))
++        self.log.write_text(self.text.replace('guards=0 hp=83', 'guards=1 hp=0'))
++        self.assertEqual(check(self.log, self.root), (2, 1, 0))
++        for marker in ('SculptOrc active rank=2', 'M_DZPatinaHide', 'OrcVoice', 'ValleyLive END'):
++            self.log.write_text(self.text.replace(marker, 'missing'))
++            with self.assertRaises(ValueError):
++                check(self.log, self.root)
++
++    def test_media(self):
++        """Reject truncated, silent, missing, stale and damaged outputs."""
++        for data in (b'bad', bytes(15360)):
++            self.audio.write_bytes(data)
++            with self.assertRaises(ValueError):
++                check(self.log, self.root)
++        self.audio.write_bytes(b'\x01\x00' * 7680)
++        frame = self.root / 'valley00001.png'
++        frame.write_bytes(self.png[:-1])
++        with self.assertRaises(ValueError):
++            check(self.log, self.root)
++        frame.rename(self.root / 'valley00002.png')
++        with self.assertRaises(ValueError):
++            check(self.log, self.root)
+diff --git a/unreal/SurvivalStarter/tests/portable/wear_test.cpp b/unreal/SurvivalStarter/tests/portable/wear_test.cpp
+index 99003ace8aa19ce6e16db84a66ea43ee22431e72..3545430c7652edbed23f0804eb815788a1e9522b 100644
+--- a/unreal/SurvivalStarter/tests/portable/wear_test.cpp
++++ b/unreal/SurvivalStarter/tests/portable/wear_test.cpp
+@@ -1,4 +1,4 @@
+-#include "../../Source/SurvivalStarter/SurvivalWorldModel.h"
++#include "chapter_fixture.h"
+ #include <cassert>
+ #include <iostream>
+ using namespace SurvivalBuild;
+@@ -45,15 +45,16 @@ static void CheckSaves(){
+     DzWorld::Record r;
+     r.Type=Code(Piece::Floor,6);r.Wear=80;
+     a.Objects[0].push_back(r);
+-    DzWorld::Stream out;
+-    assert(a.Save(out) && out.Words[0]==5);
++    auto out=VersionFive(a);
+     for(int version:{1,2,3,4,5}){
+         auto in=out;in.Reading=true;in.Words[0]=version;
+         if(version<5) in.Words.erase(in.Words.end()-3);
+         assert(in.Words[in.Words.size()-(version==5?4:3)]==80);
+         if(version<4){in.Words.erase(in.Words.end()-3);in.Words.erase(in.Words.begin()+1);}
+         DzWorld::Snapshot b;
++        b.Hero.Experience=90;
+         assert(b.Save(in) && b.Objects[0].size()==1 && b.Objects[0][0].Type==r.Type);
++        assert(b.Hero.Experience==0);
+         assert(b.BuilderKit==(version<4));
+         assert(b.Objects[0][0].Wear==(version>=4?80:0));
+     }
