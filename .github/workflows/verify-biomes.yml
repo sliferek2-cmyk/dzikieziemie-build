@@ -33,6 +33,41 @@ jobs:
           if ((Get-FileHash -LiteralPath (Join-Path $work 'Poziomy.md')).Hash -ne '4db98897ec54340e41ec6bd6da1d51fedf0e3bd4affe7fe258bb54269dd49a17') {throw 'Unexpected file Poziomy.md'}
           $python = 'D:\EPIC\UE_5.9\Engine\Binaries\ThirdParty\Python3\Win64\python.exe'
           if (!(Test-Path -LiteralPath $python)) {$python = 'python.exe'}
+          # Only rebuildable UE intermediates in this project's three completed QA checkouts.
+          Push-Location $work
+          try {
+            @'
+          from ReleaseBiomes import build, install
+          import shutil
+          root=build.plain(build.ROOT)
+          def free():
+              return shutil.disk_usage(root).free / 1024**3
+          print('Available GiB before',round(free(),2),flush=True)
+          for name,rev in [('main-pkprvwrb','d37b8c0c52145b767e952cdec1d9b02ce1737d0f'),
+                           ('bio-tfhseolm','248d307a4f457dc27eae767cb31206c4debd142a'),
+                           ('main-oy8g7dhc',build.REV)]:
+              if free()>=14.5:break
+              qa=root/name
+              if not qa.is_dir():continue
+              build.plain(qa)
+              src=build.plain(qa/'src')
+              if build.git(src,'rev-parse','HEAD')!=rev or not (qa/'build.log').is_file():continue
+              project=build.plain(build.plain(src/'unreal')/'SurvivalStarter')
+              for rel in ['Intermediate','DerivedDataCache','Saved/Cooked','Saved/StagedBuilds']:
+                  if free()>=14.5:break
+                  cache=project/rel
+                  if not cache.is_dir():continue
+                  build.plain(cache.parent)
+                  install.check_tree(cache)
+                  if build.git(src,'ls-files','--','unreal/SurvivalStarter/'+rel):continue
+                  if any(f.suffix.lower() in ('.sav','.mp4','.avi','.mov','.mkv') for f in cache.rglob('*')):continue
+                  size=sum(f.stat().st_size for f in cache.rglob('*') if f.is_file())
+                  print('QA cache',name,rel,round(size/1024**3,2),'GiB',flush=True)
+                  shutil.rmtree(cache)
+          print('Available GiB after',round(free(),2),flush=True)
+          '@ | & $python -B -
+            if ($LASTEXITCODE) {throw 'QA scratch check failed'}
+          } finally {Pop-Location}
           "work=$work" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           & $python -B (Join-Path $work 'ReleaseBiomes.py') build
           if ($LASTEXITCODE) {throw 'Test failed. See the local log in the new map directory.'}
