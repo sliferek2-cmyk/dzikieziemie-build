@@ -16,7 +16,7 @@ jobs:
         run: |
           $ErrorActionPreference='Stop'
           $revision='fd5f88c277c8e28327a4bc885c9dae10b47fee8e'
-          $dir='D:\DZBuilds\Demo86-a0c6b1c-2563ab'
+          $dir='D:\dz\Builds\Demo86-a0c6b1c-2563ab'
           $engine='D:\EPIC\UE_5.9'
           $src=Join-Path $dir 'src'
           $project=Join-Path $src 'unreal\SurvivalStarter'
