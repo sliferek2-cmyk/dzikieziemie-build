@@ -8,68 +8,9 @@ import subprocess
 import MainWin64 as build
 import InstallLevels as install
 
-build.REV = '35208425cb4fa1de21808b275d57e1062c5a5152'
-build.TREE = '94a544b02e11ba13d65f4bd8313af69b215b8057'
-install.BASE = '39b8ae9a99b28886d4d4c4061fda340ece01bffd'
-
-
-# One-time allowlist from the runner inventory, never glob new build directories.
-OLD_QA = ('film-5a9m16eq','film-inp821q9','film-ntypu4s7','film-yz5b7mn2',
-          'film-zifykzno','film-_zq7rliv','main-a37th2eh','main-nnba_z72')
-OLD_RELEASES = {'Previous-51982957867-1':'82b7589792550ff0a856a59b2154fc3aef38e0bf',
-                'Previous-51998623818-1':'b2bb2ccb5190d9e119ec09754b6e14c36ad0db8c'}
-
-
-def prune_outputs(root, backups=False):
-    """Only compiler output and packaged binary trees. Keep Saved profiles, media and source."""
-    install.inactive()
-    build.plain(root.parent)
-    build.plain(root)
-    before=shutil.disk_usage(root).free
-    total=0
-    project='src/unreal/SurvivalStarter/'
-    for name in (OLD_RELEASES if backups else OLD_QA):
-        folder=root/name
-        if not folder.is_dir():continue
-        try:
-            install.check_tree(folder)
-            if backups:
-                revision=OLD_RELEASES[name]
-                if (install.local_file(folder,'.dz-managed').read_text('ascii').strip()!=revision or
-                    install.local_file(folder,'Windows/revision.txt').read_text('ascii').strip()!=revision or
-                    build.git(folder/'src','rev-parse','HEAD')!=revision):
-                    raise ValueError('Unrecognized backup')
-                if any(p.suffix.lower()=='.sav' for p in folder.rglob('*')):
-                    raise ValueError('Saved games present')
-            else:
-                install.local_file(folder,'build.log')
-                install.local_file(folder,project+'SurvivalStarter.uproject')
-                if (folder/'.dz-managed').exists():raise ValueError('Managed game')
-            prefix='Windows/' if backups else 'build/Windows/'
-            targets=[prefix+x for x in ('Engine','SurvivalStarter/Binaries','SurvivalStarter/Content','SurvivalStarter.exe')]
-            if not backups:
-                targets.extend(project+x for x in ('Intermediate','Binaries','Saved/Cooked','Saved/StagedBuilds'))
-                if build.git(folder/'src','ls-files','--',* [x[4:] for x in targets if x.startswith('src/')]):
-                    raise ValueError('Tracked files in generated locations')
-            batch=[]
-            for rel in targets:
-                path=folder/rel
-                if not path.exists():continue
-                for item in (path.rglob('*') if path.is_dir() else [path]):
-                    if item.suffix.lower() in ('.sav','.mp4'):
-                        raise ValueError('Protected file in output')
-                    if item.is_file():batch.append(item)
-            amount=sum(f.stat().st_size for f in batch)
-            for rel in targets:
-                path=folder/rel
-                if path.is_dir():shutil.rmtree(path)
-                elif path.is_file():path.unlink()
-            total+=amount
-            print('CLEANED',name,len(batch),'files',amount,'bytes',flush=True)
-        except (ValueError,OSError,subprocess.CalledProcessError) as error:
-            print('SKIPPED',name,type(error).__name__,flush=True)
-    after=shutil.disk_usage(root).free
-    print('SPACE verified before/after/delta bytes',before,after,after-before,'outputs',total,flush=True)
+build.REV = '420890898dcdf84dfe7016029d23798d3405609c'
+build.TREE = '5417c7b603d8deccdd3aa6abf20f3ab9a15ea3f3'
+install.BASE = '35208425cb4fa1de21808b275d57e1062c5a5152'
 
 
 def verify_habitats(log):
@@ -177,6 +118,8 @@ def main():
         raise ValueError('Package verification failed')
     print('PASS package files',len(manifest),flush=True)
     shutil.copyfile(install.local_file(src,'unreal/SurvivalStarter/Biomy.md'),target/'Biomy.md')
+    guide='Walka-widok.md'
+    shutil.copyfile(install.local_file(src,'unreal/SurvivalStarter/'+guide),target/guide)
     if build.git(origin,'ls-remote','https://github.com/sliferek2-cmyk/vg2_dzikieziemie.git','refs/heads/main').split()[0]!=build.REV:
         raise ValueError('Stale main')
     run=os.environ['GITHUB_RUN_ID']+'-'+os.environ['GITHUB_RUN_ATTEMPT']
@@ -184,13 +127,14 @@ def main():
     if (files(live/'Windows').items() >= manifest.items() and
         build.git(live/'src','rev-parse','HEAD^{tree}')==build.TREE and
         install.digest(live/'Windows/Biomy.md')==install.digest(live/'src/unreal/SurvivalStarter/Biomy.md') and
+        install.digest(live/'Windows'/guide)==install.digest(live/'src/unreal/SurvivalStarter'/guide) and
         (live/'Windows/3-Dolina-1km.bat').stat().st_size>0):
         print('PASS installed package',build.REV,flush=True)
         rollback=root/('Previous-'+run)
         if install.local_file(rollback,'.dz-managed').read_text('ascii').strip()!=install.BASE or not install.local_file(rollback,'Windows/SurvivalStarter.exe').stat().st_size:
             raise ValueError('Rollback not verified')
         print('PASS rollback',install.BASE,flush=True)
-        prune_outputs(root,backups=True)
+        print("Free GiB after installation",round(shutil.disk_usage(root).free/1024**3,2),flush=True)
     else:
         raise ValueError('Post-install check failed')
 
@@ -209,7 +153,6 @@ if __name__=='__main__':
         print('Available GiB',round(available(),2),flush=True)
         if build.git(live/'src','ls-remote','https://github.com/sliferek2-cmyk/vg2_dzikieziemie.git','refs/heads/main').split()[0]!=build.REV:
             raise ValueError('Stale main')
-        prune_outputs(root)
         build.main()
         with zipfile.ZipFile(build.HOME/'Mapa-wyniki.zip','a',zipfile.ZIP_DEFLATED) as out:
             for phase in ('new','load'):
@@ -222,6 +165,12 @@ if __name__=='__main__':
                 verify_habitats(image.parent/'HeroQA.log')
                 out.write(image,phase+'/Sakwa.png')
                 print('PASS satchel',phase,image.stat().st_size,flush=True)
+            for form in (0,1):
+                combat=(qa/'build'/f'duel-{form}.log').read_text('utf-8',errors='replace')
+                blocks=re.findall(r'ShieldQA blocked=1 raw=(\d+) taken=(\d+) cost=(\d+) facing=([\d.]+)',combat)
+                if not any(int(raw)>int(loss) and int(cost)>0 and float(dot)>=.5 for raw,loss,cost,dot in blocks):
+                    raise ValueError(f'No frontal shield mitigation for form {form}')
+                print('PASS shield raw/taken/cost/facing',form,blocks,flush=True)
             bow_test(qa,out)
     elif sys.argv[1:]==['promote']:main()
     else:raise ValueError('Invalid step')
