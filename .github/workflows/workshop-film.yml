@@ -1,0 +1,94 @@
+name: DZ QA Win64 - Warsztat i mapa 63e487c
+on:
+  push:
+    branches: [codex/dz-mapa-857a]
+    paths: [.github/workflows/workshop-film.yml]
+permissions: {}
+jobs:
+  test:
+    if: github.repository == 'sliferek2-cmyk/dzikieziemie-build' && github.actor == 'sliferek2-cmyk'
+    runs-on: [self-hosted, Windows, X64, ue59]
+    concurrency: dz-win64-local
+    timeout-minutes: 120
+    steps:
+      - name: Build workshop branch and run solo, reload and duel tests
+        id: test_map
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:GIT_TERMINAL_PROMPT = '0'
+          $work = Join-Path $env:RUNNER_TEMP "map-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          New-Item -ItemType Directory -Path $work | Out-Null
+          git -C $work init -q
+          if ($LASTEXITCODE) {throw 'Cannot prepare transfer'}
+          git -C $work fetch -q --no-tags --depth=1 https://github.com/sliferek2-cmyk/dzikieziemie-build.git $env:GITHUB_SHA
+          if ($LASTEXITCODE) {throw 'Cannot fetch the test revision'}
+          if ((git -C $work rev-parse FETCH_HEAD) -ne $env:GITHUB_SHA) {throw 'Revision mismatch'}
+          git -C $work -c core.autocrlf=false checkout -q FETCH_HEAD -- MapaWin64.py MainWin64.py InstallLevels.py ReleaseLoot.py Poziomy.md WorkshopWin64.py WorkshopTour.cpp
+          if ($LASTEXITCODE) {throw 'The script or patch is missing'}
+          if ((Get-FileHash -LiteralPath (Join-Path $work 'MapaWin64.py')).Hash -ne '5968bc6e8f7d1dd13cf5ecb22d062f98d201187fa84f4adec80719aa3db5e9e3') {throw 'Unexpected file MapaWin64.py'}
+          if ((Get-FileHash -LiteralPath (Join-Path $work 'MainWin64.py')).Hash -ne '736ab6f969f204008f2992748c01d3355c96994b15ce8e62ebb44e2f4cef0cb0') {throw 'Unexpected file MainWin64.py'}
+          if ((Get-FileHash -LiteralPath (Join-Path $work 'InstallLevels.py')).Hash -ne '651ca842eef7bd4c8acdf594919291728f44ab9aa0c90052de42f096b8406de0') {throw 'Unexpected file InstallLevels.py'}
+          if ((Get-FileHash -LiteralPath (Join-Path $work 'ReleaseLoot.py')).Hash -ne '72756bf2ab2d4c8a7baf438907d025d380967f908a947a86d9083597b3246b80') {throw 'Unexpected file ReleaseLoot.py'}
+          if ((Get-FileHash -LiteralPath (Join-Path $work 'Poziomy.md')).Hash -ne '4db98897ec54340e41ec6bd6da1d51fedf0e3bd4affe7fe258bb54269dd49a17') {throw 'Unexpected file Poziomy.md'}
+          $python = 'D:\EPIC\UE_5.9\Engine\Binaries\ThirdParty\Python3\Win64\python.exe'
+          if (!(Test-Path -LiteralPath $python)) {$python = 'python.exe'}
+          $env:PYTHONIOENCODING='utf-8'
+          if ((Get-FileHash -LiteralPath (Join-Path $work 'WorkshopWin64.py')).Hash -ne '02fd3b5df64aaa4636e855a69f904faedee25cbb1414d34484ffb9e83d3cc3cf') {throw 'Unexpected file WorkshopWin64.py'}
+          if ((Get-FileHash -LiteralPath (Join-Path $work 'WorkshopTour.cpp')).Hash -ne 'ef3ecc6d0098ea63fbc3a00833eeaf6978f928bf110d02b615c09fd0539d557b') {throw 'Unexpected file WorkshopTour.cpp'}
+          & $python -B (Join-Path $work 'WorkshopWin64.py')
+          if ($LASTEXITCODE) {throw 'Test failed. See the local log in the new map directory.'}
+      - name: Encode gameplay frames
+        shell: powershell
+        env:
+          SOURCE_DIR: ${{ steps.test_map.outputs.folder }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $capture=$env:SOURCE_DIR
+          Add-Type -AssemblyName System.Drawing
+          $jpg = [Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object MimeType -eq 'image/jpeg'
+          $opt = [Drawing.Imaging.EncoderParameters]::new(1)
+          $opt.Param[0] = [Drawing.Imaging.EncoderParameter]::new([Drawing.Imaging.Encoder]::Quality,[long]92)
+          for ($n=0;$n -lt 640;$n++) {
+            $part = Join-Path $capture ('part' + [Math]::Floor($n/160))
+            if ($n % 160 -eq 0) {New-Item -ItemType Directory -Path $part | Out-Null}
+            $stem='grove{0:D4}' -f $n
+            $img = [Drawing.Image]::FromFile((Join-Path $capture ($stem+'.png')))
+            try {
+              if ($img.Width -ne 1280 -or $img.Height -ne 720) {throw 'Resolution mismatch'}
+              $img.Save((Join-Path $part ($stem+'.jpg')),$jpg,$opt)
+            } finally {$img.Dispose()}
+          }
+          $opt.Dispose()
+      - name: Export habitat 0
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: Workshop-0
+          retention-days: 7
+          if-no-files-found: error
+          compression-level: 0
+          path: ${{ steps.test_map.outputs.folder }}/part0/*.jpg
+      - name: Export habitat 1
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: Workshop-1
+          retention-days: 7
+          if-no-files-found: error
+          compression-level: 0
+          path: ${{ steps.test_map.outputs.folder }}/part1/*.jpg
+      - name: Export habitat 2
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: Workshop-2
+          retention-days: 7
+          if-no-files-found: error
+          compression-level: 0
+          path: ${{ steps.test_map.outputs.folder }}/part2/*.jpg
+      - name: Export habitat 3
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: Workshop-3
+          retention-days: 7
+          if-no-files-found: error
+          compression-level: 0
+          path: ${{ steps.test_map.outputs.folder }}/part3/*.jpg
