@@ -1,4 +1,4 @@
-name: DZ QA Win64 - Pelna postac i walka fc50352
+name: DZ QA Win64 - Pelna postac i walka 7640767
 on:
   push:
     branches: [codex/dz-mapa-857a]
@@ -34,8 +34,8 @@ jobs:
           $python = 'D:\EPIC\UE_5.9\Engine\Binaries\ThirdParty\Python3\Win64\python.exe'
           if (!(Test-Path -LiteralPath $python)) {$python = 'python.exe'}
           $env:PYTHONIOENCODING='utf-8'
-          if ((Get-FileHash -LiteralPath (Join-Path $work 'SideWin64.py')).Hash -ne 'b3d578d06a213f73a8e7c84062b8fa75b5e675ea0824caf1e93711ea2217e205') {throw 'Unexpected file SideWin64.py'}
-          if ((Get-FileHash -LiteralPath (Join-Path $work 'SideInput.inl')).Hash -ne 'd07bc7a50e3a7b8aaffbc5a6d5d3cf040b74d08b995a04dcf5f7eebd97dfb645') {throw 'Unexpected file SideInput.inl'}
+          if ((Get-FileHash -LiteralPath (Join-Path $work 'SideWin64.py')).Hash -ne '954e0b1996fa94aec272a95ffeccda2eb8d1544f3d78f7593e5e39b5dbc838ef') {throw 'Unexpected file SideWin64.py'}
+          if ((Get-FileHash -LiteralPath (Join-Path $work 'SideInput.inl')).Hash -ne '2727d673cbf9bab4a99978798119acee348ccd8e2258babe7dae22699d972830') {throw 'Unexpected file SideInput.inl'}
           & $python -B (Join-Path $work 'SideWin64.py')
           if ($LASTEXITCODE) {throw 'Test failed. See the local log in the new map directory.'}
       - name: Encode gameplay frames

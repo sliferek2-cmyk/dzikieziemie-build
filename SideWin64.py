@@ -6,8 +6,8 @@ import shutil
 import subprocess, re
 import os
 
-REV = 'fc503520a7b814169c282536ebaaa1b05233f80d'
-TREE = 'a645d05a26ac8eb1385aa9c7b7383e550fa159f4'
+REV = '7640767ea840f803342c75cfc59658a817605275'
+TREE = '06249b8de6979fbaa1c557c6905d03c9932a2b98'
 
 
 def checkout(folder):
@@ -35,6 +35,7 @@ def fresh():
     code=folder/'src/unreal/SurvivalStarter/Source/SurvivalStarter'
     duel=code/'SurvivalDuel.cpp'
     txt=duel.read_text('utf-8')
+    txt='#include "Camera/PlayerCameraManager.h"\n'+txt
     anchor='    const bool Lesnik=FParse::Param'
     if txt.count(anchor)!=1:raise ValueError('Replay entry point changed')
     duel.write_text(txt.replace(anchor,(HOME/'SideInput.inl').read_text('utf-8')+anchor),encoding='utf-8')
@@ -68,7 +69,7 @@ def fresh():
         subprocess.run(args,cwd=exe.parent,check=True,timeout=900)
         data=log.read_text('utf-8',errors='replace')
         for line in data.splitlines():
-            if any(k in line for k in ('SideQA ','DuelQA lethal','ensure condition failed')):
+            if any(k in line for k in ('SideQA ','SideLens ','DuelQA lethal','ensure condition failed')):
                 print(line[-195:],flush=True)
         for f in range(42,402,3):
             (saved/f'Archery-{tier}-{f:04}.png').rename(out/f'grove{n:04}.png')

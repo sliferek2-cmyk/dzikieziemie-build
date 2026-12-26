@@ -29,7 +29,7 @@
         if(Take && F==36)ClickKey(EKeys::Y);
         if((Take==1 || Take==2 || Take==5 || Take==7) && F==37)ClickKey(EKeys::Y);
         if(Take && F==40)ClickKey(EKeys::L);
-        const bool BuiltIn=Take==1 || Take==4 || Take==6;
+        const bool BuiltIn=Take>0 && Take!=2;
         if(F==41){
             if(BuiltIn){Press(EKeys::LeftShift,true);Press(EKeys::F10,true);}
             else{
@@ -59,25 +59,31 @@
             PC->SetControlRotation(Delta.GetSafeNormal2D().Rotation());
             const double TargetRange=Take==4 || Take==7?217.:Take==6?114.:Take==3?136.:160.;
             if(Delta.Size2D()>TargetRange+13.)AddMovementInput(Delta.GetSafeNormal2D(),.55f);
-            if((Take==4 || Take==7) && Delta.Size2D()<TargetRange-18.)AddMovementInput(-Delta.GetSafeNormal2D(),.43f);
+            if(Delta.Size2D()<TargetRange-16.)AddMovementInput(-Delta.GetSafeNormal2D(),Take==6?.3f:.42f);
             if(F>=64 && F<360 && Attack.Mode==DzCombat::Phase::Idle && F%4==0)ClickKey(EKeys::LeftMouseButton);
         }
         if(TourEye.IsValid()){
-            const auto Focus=GetActorLocation()+FVector(Take?96.:74.,0.,-4.);
+            const auto Focus=GetActorLocation()+FVector(Take?96.:74.,0.,Take?25.:3.);
             const double Arc=FMath::Clamp((F-42.)/330.,0.,1.);
-            const auto Eye=Focus+FVector((Take==3 || Take==5?112.:-108.)+Arc*95.,Take==7?488.:428.,Take?48.:24.);
+            const auto Eye=Focus+FVector((Take==3 || Take==5?112.:-108.)+Arc*95.,Take?605.:460.,Take?83.:45.);
             TourEye->SetActorLocationAndRotation(Eye,(Focus-Eye).Rotation());
         }
-        if(F==365){
+        const int32 ChangeView=Take==6?166:365;
+        if(F==ChangeView){
             if(BuiltIn)Press(EKeys::F10,true);
             else PC->SetViewTarget(this);
         }
-        if(F==368 && BuiltIn)Press(EKeys::F10,false);
+        if(F==ChangeView+3 && BuiltIn)Press(EKeys::F10,false);
         if(F==56 || F==89 || F==115 || F==155 || F==202 || F==255 || F==315 || F==352 || F==389){
             UE_LOG(LogTemp,Display,TEXT("SideQA t=%d f=%d eq=%d side=%d body=%d hidden=%d hp=%.1f gap=%.0f phase=%d pins=%d ammo=%d"),Take,F,
                 int(CombatWeapon()==Wanted),int(SideView),int(Figure && Figure->IsVisible()),int(ToolRoot->bHiddenInGame),
                 DuelTarget.IsValid()?DuelTarget->Brain.Health:0.f,DuelTarget.IsValid()?GetDistanceTo(DuelTarget.Get()):0.f,
                 int(Attack.Mode),WorldPins.Num(),Inventory->CountItem(ESurvivalItem::Branch));
+        }
+        if(F==89 || F==115 || F==155 || F==202 || F==255){
+            UE_LOG(LogTemp,Display,TEXT("SideLens t=%d f=%d distance=%.0f hands=%d"),Take,F,
+                FVector::Dist(PC->PlayerCameraManager->GetCameraLocation(),GetActorLocation()),
+                int(LeftFist->IsVisible())+int(GripHand->IsVisible()));
         }
         if(F>=42 && F<402 && F%3==0){
             const auto Path=FPaths::ProjectSavedDir()/FString::Printf(TEXT("Archery-%d-%04d.png"),Take,F);
