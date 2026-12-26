@@ -1,4 +1,4 @@
-name: DZ main Win64 - Biome archery b2bb2cc
+name: DZ main Win64 - Arrow recovery 39b8ae9
 on:
   push:
     branches: [codex/dz-mapa-857a]
@@ -29,7 +29,7 @@ jobs:
           if ((Get-FileHash -LiteralPath (Join-Path $work 'MapaWin64.py')).Hash -ne '1276b4be44de0b53bec3e45d78cfc5bab7e21779c2beb474d149f8b1af4c73b7') {throw 'Unexpected file MapaWin64.py'}
           if ((Get-FileHash -LiteralPath (Join-Path $work 'MainWin64.py')).Hash -ne '736ab6f969f204008f2992748c01d3355c96994b15ce8e62ebb44e2f4cef0cb0') {throw 'Unexpected file MainWin64.py'}
           if ((Get-FileHash -LiteralPath (Join-Path $work 'InstallLevels.py')).Hash -ne '651ca842eef7bd4c8acdf594919291728f44ab9aa0c90052de42f096b8406de0') {throw 'Unexpected file InstallLevels.py'}
-          if ((Get-FileHash -LiteralPath (Join-Path $work 'ArcheryRelease.py')).Hash -ne 'bd2625d393ca15ab82b3742efa2b9b7766b953b813a0f633af7b2a822ac12276') {throw 'Unexpected file ArcheryRelease.py'}
+          if ((Get-FileHash -LiteralPath (Join-Path $work 'ArcheryRelease.py')).Hash -ne '04fb7fec5f059d4711b79a1866665d44101aa6c0955696619a70bbec453ddfef') {throw 'Unexpected file ArcheryRelease.py'}
           if ((Get-FileHash -LiteralPath (Join-Path $work 'Poziomy.md')).Hash -ne '4db98897ec54340e41ec6bd6da1d51fedf0e3bd4affe7fe258bb54269dd49a17') {throw 'Unexpected file Poziomy.md'}
           $python = 'D:\EPIC\UE_5.9\Engine\Binaries\ThirdParty\Python3\Win64\python.exe'
           if (!(Test-Path -LiteralPath $python)) {$python = 'python.exe'}
@@ -123,7 +123,7 @@ jobs:
           if ((Get-FileHash -LiteralPath (Join-Path $work 'MapaWin64.py')).Hash -ne '1276b4be44de0b53bec3e45d78cfc5bab7e21779c2beb474d149f8b1af4c73b7') {throw 'Unexpected file MapaWin64.py'}
           if ((Get-FileHash -LiteralPath (Join-Path $work 'MainWin64.py')).Hash -ne '736ab6f969f204008f2992748c01d3355c96994b15ce8e62ebb44e2f4cef0cb0') {throw 'Unexpected file MainWin64.py'}
           if ((Get-FileHash -LiteralPath (Join-Path $work 'InstallLevels.py')).Hash -ne '651ca842eef7bd4c8acdf594919291728f44ab9aa0c90052de42f096b8406de0') {throw 'Unexpected file InstallLevels.py'}
-          if ((Get-FileHash -LiteralPath (Join-Path $work 'ArcheryRelease.py')).Hash -ne 'bd2625d393ca15ab82b3742efa2b9b7766b953b813a0f633af7b2a822ac12276') {throw 'Unexpected file ArcheryRelease.py'}
+          if ((Get-FileHash -LiteralPath (Join-Path $work 'ArcheryRelease.py')).Hash -ne '04fb7fec5f059d4711b79a1866665d44101aa6c0955696619a70bbec453ddfef') {throw 'Unexpected file ArcheryRelease.py'}
           if ((Get-FileHash -LiteralPath (Join-Path $work 'Poziomy.md')).Hash -ne '4db98897ec54340e41ec6bd6da1d51fedf0e3bd4affe7fe258bb54269dd49a17') {throw 'Unexpected file Poziomy.md'}
           $python = 'D:\EPIC\UE_5.9\Engine\Binaries\ThirdParty\Python3\Win64\python.exe'
           if (!(Test-Path -LiteralPath $python)) {$python = 'python.exe'}

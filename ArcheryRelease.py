@@ -7,9 +7,9 @@ import sys
 import MainWin64 as build
 import InstallLevels as install
 
-build.REV = 'b2bb2ccb5190d9e119ec09754b6e14c36ad0db8c'
-build.TREE = '8f6af05c1035c4ee47289cf6a17adcaf28e71787'
-install.BASE = '82b7589792550ff0a856a59b2154fc3aef38e0bf'
+build.REV = '39b8ae9a99b28886d4d4c4061fda340ece01bffd'
+build.TREE = 'c6d82923def41d2290de38832d553c1c83804bcd'
+install.BASE = 'b2bb2ccb5190d9e119ec09754b6e14c36ad0db8c'
 
 
 def verify_habitats(log):
