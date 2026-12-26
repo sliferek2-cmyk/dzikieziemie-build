@@ -34,8 +34,8 @@ jobs:
           $python = 'D:\EPIC\UE_5.9\Engine\Binaries\ThirdParty\Python3\Win64\python.exe'
           if (!(Test-Path -LiteralPath $python)) {$python = 'python.exe'}
           $env:PYTHONIOENCODING='utf-8'
-          if ((Get-FileHash -LiteralPath (Join-Path $work 'WorldPinWin64.py')).Hash -ne 'ae3127732ba30ac66ac0f1c787332bfc8a3c66715628664b432101d27e5ab850') {throw 'Unexpected file WorldPinWin64.py'}
-          if ((Get-FileHash -LiteralPath (Join-Path $work 'WorldPinInput.inl')).Hash -ne '62f358610c1f62fc4825baad4b5e18ed623e69dd4f021f3d827fbea39492fb0c') {throw 'Unexpected file WorldPinInput.inl'}
+          if ((Get-FileHash -LiteralPath (Join-Path $work 'WorldPinWin64.py')).Hash -ne 'a6a9dbf3ee72d17071b86b401c6f10f146a28ab37aefbcb94dffb5f26d165d14') {throw 'Unexpected file WorldPinWin64.py'}
+          if ((Get-FileHash -LiteralPath (Join-Path $work 'WorldPinInput.inl')).Hash -ne 'b522616c857c2102a3a4ae4bc1624b7f435b8c9889beacbb2d97feb92eb41516') {throw 'Unexpected file WorldPinInput.inl'}
           & $python -B (Join-Path $work 'WorldPinWin64.py')
           if ($LASTEXITCODE) {throw 'Test failed. See the local log in the new map directory.'}
       - name: Encode gameplay frames

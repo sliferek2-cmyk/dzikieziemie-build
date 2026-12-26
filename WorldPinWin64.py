@@ -62,14 +62,23 @@ def fresh():
         '-ResX=1280','-ResY=720']
     out.mkdir(exist_ok=True)
     n=0
+    seen_break=False
     for tier in range(4):
-        log=folder/f'arena-{tier}.log'
-        args=common+['-DuelArena','-DuelQA','-BowCamera',f'-DuelForm={1 if tier==2 else 2}',f'-BowTier={tier}','-FPS=60',f'-abslog={log}']
-        subprocess.run(args,cwd=exe.parent,check=True,timeout=900)
-        data=log.read_text('utf-8',errors='replace')
-        for line in data.splitlines():
-            if any(k in line for k in ('Archery ','Archer check','DuelQA lethal','ensure condition failed')):
-                print(line[-155:],flush=True)
+        for attempt in range(1 if tier!=3 or seen_break else 5):
+            log=folder/f'arena-{tier}-{attempt}.log'
+            args=common+['-DuelArena','-DuelQA','-BowCamera',f'-DuelForm={1 if tier==2 else 2}',f'-BowTier={tier}','-FPS=60',f'-abslog={log}']
+            subprocess.run(args,cwd=exe.parent,check=True,timeout=900)
+            data=log.read_text('utf-8',errors='replace')
+            for line in data.splitlines():
+                if any(k in line for k in ('Archery ','Archer check','DuelQA lethal','ensure condition failed')):
+                    print(line[-155:],flush=True)
+            if re.search(r'frame=578 pins=0 pick=-1 ammo=[89] ',data):
+                seen_break=True
+            if tier!=3 or seen_break or attempt==4:
+                print('Selected take',tier,attempt,flush=True)
+                break
+            for f in range(42,760,3):
+                (saved/f'Archery-{tier}-{f:04}.png').unlink()
         for f in range(42,760,3):
             (saved/f'Archery-{tier}-{f:04}.png').rename(out/f'grove{n:04}.png')
             n+=1

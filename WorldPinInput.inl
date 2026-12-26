@@ -60,6 +60,8 @@
             PC->SetControlRotation((To+FVector(0,0,Tier==9?3.:7.)-FollowCamera->GetComponentLocation()).Rotation());
             if(F==57 || F==181)Press(EKeys::LeftMouseButton,true);
             if(F==137 || F==261)Press(EKeys::LeftMouseButton,false);
+            // The first-person arms are not a full third-person avatar.
+            if(F>=139)ToolRoot->SetHiddenInGame(true,true);
             if(F==139){
                 TourEye=GetWorld()->SpawnActor<ACameraActor>();
                 if(TourEye.IsValid()){
@@ -70,7 +72,7 @@
             if(TourEye.IsValid()){
                 const double Arc=FMath::Clamp((F-139.)/290.,0.,1.);
                 const auto Focus=Site+FVector(Take==2?-72.:-37.,0.,Take==0?13.:Take==2?50.:104.);
-                const auto Eye=Focus+FVector(-168.+Arc*97.,Take==2?318.:-335.,Take==0?178.:Take==2?110.:24.);
+                const auto Eye=Focus+FVector(-125.+Arc*64.,Take==2?265.:-258.,Take==0?151.:Take==2?110.:24.);
                 TourEye->SetActorLocationAndRotation(Eye,(Focus-Eye).Rotation());
             }
             if(F>296 && F<491 && (Site-GetActorLocation()).Size2D()>147.)AddMovementInput(FVector(1,0,0),.85f);
