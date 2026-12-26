@@ -26,7 +26,7 @@ jobs:
               }
             }
           }
-          $root='D:\DZBuilds'
+          $root='D:\dz\Builds'
           # Pin the tested candidate and refuse a different installation or modified code.
           $good="$root\DzikieZiemie"
           $dir="$root\candidate-51535805049-1"
@@ -91,7 +91,7 @@ jobs:
           try {[IO.Directory]::Move($dir,$good)}
           catch {if (!(Test-Path $good)) {[IO.Directory]::Move($old,$good)};throw}
           if ((Get-Content "$good\Windows\revision.txt" -First 1) -ne $local) {throw 'Installed version mismatch'}
-          Write-Host "Verified D:\DZBuilds\DzikieZiemie\Windows"
+          Write-Host "Verified D:\dz\Builds\DzikieZiemie\Windows"
 
           # Prune only the superseded, isolated QA build after verifying its identity.
           $obsolete="$root\candidate-51532997444-1"

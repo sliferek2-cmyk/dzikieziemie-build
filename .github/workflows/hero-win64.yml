@@ -26,7 +26,7 @@ jobs:
               }
             }
           }
-          $root='D:\DZBuilds'
+          $root='D:\dz\Builds'
           $dir=Join-Path $root "candidate-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
           if ((Get-Item $root).Attributes -band 1024) {throw 'Linked build root'}
           New-Item -ItemType Directory -Path $dir | Out-Null
@@ -212,7 +212,7 @@ jobs:
           [IO.Directory]::Move($good,$old)
           try {[IO.Directory]::Move($dir,$good)}
           catch {if (!(Test-Path $good)) {[IO.Directory]::Move($old,$good)};throw}
-          Write-Host "Verified D:\DZBuilds\DzikieZiemie\Windows"
+          Write-Host "Verified D:\dz\Builds\DzikieZiemie\Windows"
       - name: Save synthetic gameplay screenshots
         uses: actions/upload-artifact@v4
         with:

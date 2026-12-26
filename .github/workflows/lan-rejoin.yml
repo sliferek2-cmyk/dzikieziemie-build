@@ -26,7 +26,7 @@ jobs:
               }
             }
           }
-          $root='D:\DZBuilds'
+          $root='D:\dz\Builds'
           # Test isolated copies so the live save directory and player profiles are untouched.
           $good="$root\DzikieZiemie"
           Assert-PlainTree $good
