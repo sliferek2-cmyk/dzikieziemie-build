@@ -1,0 +1,92 @@
+name: DZ Win64 - cztery biomy
+on:
+  push:
+    branches: [codex/dz-mapa-857a]
+    paths: [.github/workflows/biome-win64.yml]
+permissions: {}
+jobs:
+  test:
+    if: github.repository == 'sliferek2-cmyk/dzikieziemie-build' && github.actor == 'sliferek2-cmyk'
+    runs-on: [self-hosted, Windows, X64, ue59]
+    concurrency: dz-win64-local
+    timeout-minutes: 120
+    steps:
+      - name: Build biomes, validate solo, reload, combat and capture four habitats
+        id: test_map
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:GIT_TERMINAL_PROMPT = '0'
+          $work = Join-Path $env:RUNNER_TEMP "map-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          New-Item -ItemType Directory -Path $work | Out-Null
+          git -C $work init -q
+          if ($LASTEXITCODE) {throw 'Cannot prepare transfer'}
+          git -C $work fetch -q --no-tags --depth=1 https://github.com/sliferek2-cmyk/dzikieziemie-build.git $env:GITHUB_SHA
+          if ($LASTEXITCODE) {throw 'Cannot fetch the test revision'}
+          if ((git -C $work rev-parse FETCH_HEAD) -ne $env:GITHUB_SHA) {throw 'Revision mismatch'}
+          git -C $work -c core.autocrlf=false checkout -q FETCH_HEAD -- MapaWin64.py BiomeWin64.py
+          if ($LASTEXITCODE) {throw 'The script or patch is missing'}
+          $test = Join-Path $work 'MapaWin64.py'
+          $text = [IO.File]::ReadAllText($test).Replace("`r`n", "`n")
+          $digest = [Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($text))
+          if ([BitConverter]::ToString($digest).Replace('-', '') -ne '5968bc6e8f7d1dd13cf5ecb22d062f98d201187fa84f4adec80719aa3db5e9e3') {throw 'Unexpected test script'}
+          $python = 'D:\EPIC\UE_5.9\Engine\Binaries\ThirdParty\Python3\Win64\python.exe'
+          if (!(Test-Path -LiteralPath $python)) {$python = 'python.exe'}
+          $main = Join-Path $work 'BiomeWin64.py'
+          if ((Get-FileHash -LiteralPath $main).Hash -ne '77a06fc267c98be4e91e906d4ba4cc1ba3add17a54aa040ac2ae4a545318992f') {throw 'Unexpected main script'}
+          & $python -B $main
+          if ($LASTEXITCODE) {throw 'Test failed. See the local log in the new map directory.'}
+      - name: Encode gameplay frames
+        shell: powershell
+        env:
+          SOURCE_DIR: ${{ steps.test_map.outputs.folder }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $capture=$env:SOURCE_DIR
+          Add-Type -AssemblyName System.Drawing
+          $jpg = [Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object MimeType -eq 'image/jpeg'
+          $opt = [Drawing.Imaging.EncoderParameters]::new(1)
+          $opt.Param[0] = [Drawing.Imaging.EncoderParameter]::new([Drawing.Imaging.Encoder]::Quality,[long]92)
+          for ($n=0;$n -lt 576;$n++) {
+            $part = Join-Path $capture ('part' + [Math]::Floor($n/144))
+            if ($n % 144 -eq 0) {New-Item -ItemType Directory -Path $part | Out-Null}
+            $stem='grove{0:D4}' -f $n
+            $img = [Drawing.Image]::FromFile((Join-Path $capture ($stem+'.png')))
+            try {
+              if ($img.Width -ne 1280 -or $img.Height -ne 720) {throw 'Resolution mismatch'}
+              $img.Save((Join-Path $part ($stem+'.jpg')),$jpg,$opt)
+            } finally {$img.Dispose()}
+          }
+          $opt.Dispose()
+      - name: Export habitat 0
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: Biome-0
+          retention-days: 7
+          if-no-files-found: error
+          compression-level: 0
+          path: ${{ steps.test_map.outputs.folder }}/part0/*.jpg
+      - name: Export habitat 1
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: Biome-1
+          retention-days: 7
+          if-no-files-found: error
+          compression-level: 0
+          path: ${{ steps.test_map.outputs.folder }}/part1/*.jpg
+      - name: Export habitat 2
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: Biome-2
+          retention-days: 7
+          if-no-files-found: error
+          compression-level: 0
+          path: ${{ steps.test_map.outputs.folder }}/part2/*.jpg
+      - name: Export habitat 3
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: Biome-3
+          retention-days: 7
+          if-no-files-found: error
+          compression-level: 0
+          path: ${{ steps.test_map.outputs.folder }}/part3/*.jpg
