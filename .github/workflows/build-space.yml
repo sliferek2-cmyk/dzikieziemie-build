@@ -1,0 +1,48 @@
+name: DZ main Win64 - Build space report
+on:
+  push:
+    branches: [codex/dz-mapa-857a]
+    paths: [.github/workflows/build-space.yml]
+permissions: {}
+jobs:
+  test:
+    if: github.repository == 'sliferek2-cmyk/dzikieziemie-build' && github.actor == 'sliferek2-cmyk'
+    runs-on: [self-hosted, Windows, X64, ue59]
+    concurrency: dz-win64-local
+    timeout-minutes: 120
+    steps:
+      - name: Measure generated build folders only
+        id: test_map
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $python = 'D:\EPIC\UE_5.9\Engine\Binaries\ThirdParty\Python3\Win64\python.exe'
+          @'
+          from pathlib import Path
+          import os,re,shutil
+          root=Path(r'D:\dz\Builds')
+          def safe(p):
+              return not p.lstat().st_file_attributes & 1024
+          assert safe(root.parent) and safe(root)
+          print("DISK free GiB",round(shutil.disk_usage(root).free/2**30,2))
+          groups={}
+          for p in root.iterdir():
+              if not safe(p) or not p.is_dir():continue
+              match=re.fullmatch(r'(film|map|main|bio|release)-[a-z0-9_]{8}|Previous-[0-9]+-[0-9]+|DzikieZiemie',p.name)
+              sizes=[0]*6
+              for d,dirs,files in os.walk(p):
+                  d=Path(d)
+                  dirs[:]=[n for n in dirs if safe(d/n)]
+                  rel=d.relative_to(p).as_posix().lower()
+                  i=0 if rel.startswith('build/windows/survivalstarter/saved') else 1 if rel.startswith('build/windows') else 2 if rel.startswith(('src/unreal/survivalstarter/intermediate','src/unreal/survivalstarter/binaries','src/unreal/survivalstarter/saved/cooked','src/unreal/survivalstarter/saved/stagedbuilds')) else 3 if rel.startswith('windows') else 4
+                  for n in files:
+                      if safe(d/n):
+                          sizes[i]+=(d/n).stat().st_size
+                          sizes[5]+=int(n.lower().endswith('.sav'))
+              key=(match[1] or p.name.split('-')[0]) if match else 'other'
+              if match: print("SPACE",p.name,*[x//1048576 for x in sizes[:5]],sizes[5])
+              counts=groups.setdefault(key,[0]*7)
+              for i,n in enumerate(sizes+[1]): counts[i]+=n
+          for key,s in groups.items():print('GROUP',key,*[round(x/2**30,2) for x in s[:5]],*s[5:])
+          '@ | & $python -B -
+          if ($LASTEXITCODE) {throw 'Cannot measure build output'}
