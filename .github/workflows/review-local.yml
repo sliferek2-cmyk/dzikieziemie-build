@@ -1,0 +1,41 @@
+name: DZ main Win64 - Recover four C++ edits 83c69ed
+on:
+  push:
+    branches: [codex/dz-mapa-857a]
+    paths: [.github/workflows/review-local.yml]
+permissions: {}
+jobs:
+  test:
+    if: github.repository == 'sliferek2-cmyk/dzikieziemie-build' && github.actor == 'sliferek2-cmyk'
+    runs-on: [self-hosted, Windows, X64, ue59]
+    concurrency: dz-win64-local
+    timeout-minutes: 120
+    steps:
+      - name: Recover only verified game edits from the previous release
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $src='D:\dz\Builds\Previous-51966443479-1\src'
+          $base='63e487c9ec11374df595b9338781f7af591d5543'
+          if ((git -C $src rev-parse HEAD) -ne $base) { throw 'Unexpected base' }
+          $paths=@()
+          $file='unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalArt.cpp'
+          if ((Get-FileHash -LiteralPath (Join-Path $src $file)).Hash -ne 'eb1e645a1be2af28125dae4223f73993862848acef9ef0c39486eaaa18ca9d9e') {throw 'File changed'}
+          $paths+=$file
+          $file='unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.cpp'
+          if ((Get-FileHash -LiteralPath (Join-Path $src $file)).Hash -ne 'c35136307b748829d0b7420e6fe0eac347dcc26027a5fe3ce3eb35c2efaa3fcc') {throw 'File changed'}
+          $paths+=$file
+          $file='unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalCharacter.h'
+          if ((Get-FileHash -LiteralPath (Join-Path $src $file)).Hash -ne '63b28a28eab6cacb9d341b07d997febb6904bf15ac4c60fbc3652969360f6c9c') {throw 'File changed'}
+          $paths+=$file
+          $file='unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalDuel.cpp'
+          if ((Get-FileHash -LiteralPath (Join-Path $src $file)).Hash -ne '93a8a3f9da6c20eab4b4ee45ea2349ef81cc56a5ecd2dc4588d418cbbef2dc5b') {throw 'File changed'}
+          $paths+=$file
+          git --no-optional-locks -C $src -c core.autocrlf=false diff --no-ext-diff --no-textconv --output="$env:RUNNER_TEMP\four-$env:GITHUB_RUN_ID.patch" $base -- $paths
+          if ($LASTEXITCODE) {throw 'Cannot export game edits'}
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: FourEdits
+          retention-days: 1
+          if-no-files-found: error
+          path: ${{ runner.temp }}/four-${{ github.run_id }}.patch
