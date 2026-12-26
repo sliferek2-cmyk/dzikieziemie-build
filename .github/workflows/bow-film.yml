@@ -34,7 +34,7 @@ jobs:
           $python = 'D:\EPIC\UE_5.9\Engine\Binaries\ThirdParty\Python3\Win64\python.exe'
           if (!(Test-Path -LiteralPath $python)) {$python = 'python.exe'}
           $env:PYTHONIOENCODING='utf-8'
-          if ((Get-FileHash -LiteralPath (Join-Path $work 'BowWin64.py')).Hash -ne 'e521eb59052e5d187e139d718617e33cdb1ec656c6371bf48fe4ef047aedf6e1') {throw 'Unexpected file BowWin64.py'}
+          if ((Get-FileHash -LiteralPath (Join-Path $work 'BowWin64.py')).Hash -ne '11486a9c69eda380564f66dfbb0cf1b70182b316ac14bf58f8ebd8f5e5c485ab') {throw 'Unexpected file BowWin64.py'}
           if ((Get-FileHash -LiteralPath (Join-Path $work 'BowCamera.inl')).Hash -ne '0e5ec51c1282838e0355825301b017eb9d54958acab72e45e8df713595801d40') {throw 'Unexpected file BowCamera.inl'}
           & $python -B (Join-Path $work 'BowWin64.py')
           if ($LASTEXITCODE) {throw 'Test failed. See the local log in the new map directory.'}
@@ -49,9 +49,9 @@ jobs:
           $jpg = [Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object MimeType -eq 'image/jpeg'
           $opt = [Drawing.Imaging.EncoderParameters]::new(1)
           $opt.Param[0] = [Drawing.Imaging.EncoderParameter]::new([Drawing.Imaging.Encoder]::Quality,[long]92)
-          for ($n=0;$n -lt 864;$n++) {
-            $part = Join-Path $capture ('part' + [Math]::Floor($n/216))
-            if ($n % 216 -eq 0) {New-Item -ItemType Directory -Path $part | Out-Null}
+          for ($n=0;$n -lt 210;$n++) {
+            $part = Join-Path $capture ('part' + [Math]::Floor($n/210))
+            if ($n % 210 -eq 0) {New-Item -ItemType Directory -Path $part | Out-Null}
             $stem='grove{0:D4}' -f $n
             $img = [Drawing.Image]::FromFile((Join-Path $capture ($stem+'.png')))
             try {
@@ -63,32 +63,8 @@ jobs:
       - name: Export archery 0
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: Bow-0
+          name: Terrain-0
           retention-days: 7
           if-no-files-found: error
           compression-level: 0
           path: ${{ steps.test_map.outputs.folder }}/part0/*.jpg
-      - name: Export archery 1
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
-        with:
-          name: Bow-1
-          retention-days: 7
-          if-no-files-found: error
-          compression-level: 0
-          path: ${{ steps.test_map.outputs.folder }}/part1/*.jpg
-      - name: Export archery 2
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
-        with:
-          name: Bow-2
-          retention-days: 7
-          if-no-files-found: error
-          compression-level: 0
-          path: ${{ steps.test_map.outputs.folder }}/part2/*.jpg
-      - name: Export archery 3
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
-        with:
-          name: Bow-3
-          retention-days: 7
-          if-no-files-found: error
-          compression-level: 0
-          path: ${{ steps.test_map.outputs.folder }}/part3/*.jpg

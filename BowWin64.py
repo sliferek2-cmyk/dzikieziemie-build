@@ -77,23 +77,23 @@ def main():
         if 'LocalLootQA ok=1' not in logdata:raise ValueError('Chart or goods failed to persist')
     exe = folder / 'build/Windows/SurvivalStarter/Binaries/Win64/SurvivalStarter.exe'
     saved=exe.parents[2]/'Saved'
-    out=folder/'frames'
+    out=folder/('terrain-'+os.environ['GITHUB_RUN_ID'])
     out.mkdir()
     n=0
     for form,last in enumerate((712,440,696)):
         log=folder/f'bow-{form}.log'
         args=[str(exe),'/Game/Maps/SurvivalMap','-Dolina1000','-DZCheck','-DuelArena','-DuelQA','-DZOrcs',
-              '-BowCamera','-DuelRagTest',f'-DuelForm={form}','-UseFixedTimeStep','-FPS=60','-dx11','-windowed',
+              '-BowCamera',f'-DuelForm={form}','-UseFixedTimeStep','-FPS=60','-dx11','-windowed',
               '-RenderOffscreen','-unattended','-nop4','-nosplash','-nosound','-NoScreenMessages',
               '-ResX=1280','-ResY=720',f'-abslog={log}']
         subprocess.run(args,cwd=exe.parent,check=True,timeout=900)
         data=log.read_text(encoding="utf-8",errors="replace")
         for line in data.splitlines():
             if 'Archery form=' in line or 'DuelQA lethal' in line:print(line[-155:],flush=True)
-        for f in range(42,last+1,2):
+        for f in range((490,218,338)[form],(630,358,478)[form],2):
             (saved/f'Archery-{form}-{f:04}.png').rename(out/f'grove{n:04}.png')
             n+=1
-    if n!=864:raise ValueError(n)
+    if n!=210:raise ValueError(n)
     with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
         print('folder=' + str(out), file=output)
 
