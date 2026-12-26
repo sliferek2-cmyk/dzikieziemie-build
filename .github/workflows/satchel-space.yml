@@ -1,0 +1,29 @@
+name: Dzikie Ziemie - verify QA volume capacity
+on:
+  push:
+    branches: [codex/dz-mapa-857a]
+    paths: [.github/workflows/satchel-space.yml]
+permissions: {}
+jobs:
+  test:
+    if: github.repository == 'sliferek2-cmyk/dzikieziemie-build' && github.actor == 'sliferek2-cmyk'
+    runs-on: [self-hosted, Windows, X64, ue59]
+    concurrency: dz-win64-local
+    timeout-minutes: 120
+    steps:
+      - name: Check free space and generated UE caches in completed builds
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          Write-Host "Available GiB" ((Get-PSDrive D).Free/1GB)
+          foreach ($name in 'film-ssb60um3','main-ktwaf2cp','main-7kd5udl6','bio-5i833jgo','main-pkprvwrb','bio-tfhseolm','main-oy8g7dhc','main-wxw8a61j') {
+            $root="D:\DZBuilds\$name\src\unreal\SurvivalStarter"
+            if (Test-Path $root) {
+              foreach ($path in 'Binaries','Saved\Cooked','Saved\StagedBuilds','Intermediate') {
+                if (Test-Path "$root\$path") {
+                  $bytes=(Get-ChildItem "$root\$path" -Recurse -File | Measure-Object -Property Length -Sum).Sum
+                  Write-Host $name $path ($bytes/1GB)
+                }
+              }
+            }
+          }
