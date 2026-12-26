@@ -25,7 +25,7 @@ def checkout(folder):
     print('Clean biome branch', REV, TREE, flush=True)
 
 
-def main():
+def fresh():
     """Publish only the QA screenshots and the exact game and workflow revisions."""
     if shutil.disk_usage(plain(ROOT)).free < 12 * 1024**3:
         raise ValueError('Requires 12 GiB available on D')
@@ -51,12 +51,27 @@ def main():
             for line in logfile.read_text('utf-8',errors='replace').splitlines():
                 if 'MapQA ' in line or 'FieldQA ' in line or 'LocalLootQA ' in line:print(line[-144:])
         raise
-    # This job no longer needs compiled intermediates after packaging.
+    return folder
+
+
+def main():
     from InstallLevels import check_tree
-    scratch=code.parents[1]/'Intermediate'
-    check_tree(scratch)
-    if scratch.is_dir() and not git(folder/'src','ls-files','--','unreal/SurvivalStarter/Intermediate'):
-        shutil.rmtree(scratch)
+    folder=plain(ROOT)/'film-32yutbt2'
+    if (folder/'build/Windows/SurvivalStarter/Binaries/Win64/SurvivalStarter.exe').is_file() and (folder/'src/.git').is_dir():
+        check_tree(folder)
+        src=folder/'src'
+        if git(src,'rev-parse','HEAD')!=REV or git(src,'rev-parse','HEAD^{tree}')!=TREE:
+            raise ValueError('Different game revision')
+        rel='unreal/SurvivalStarter/Source/SurvivalStarter/SurvivalDuel.cpp'
+        source=git(src,'show','HEAD:'+rel).replace('    const bool Lesnik=FParse::Param',(HOME/'BowCamera.inl').read_text('utf-8')+'    const bool Lesnik=FParse::Param')
+        if (src/rel).read_text('utf-8').rstrip()!=source.replace('\r\n','\n').rstrip():
+            raise ValueError('Unexpected camera script')
+        for form in (0,1):
+            if 'DuelQA result=PASS' not in (folder/'build'/f'duel-{form}.log').read_text('utf-8',errors='replace'):
+                raise ValueError('Missing test')
+        print('Reusing checked QA game',flush=True)
+    else:
+        folder=fresh()
     for phase in ('new','load'):
         logdata=(folder/'build/MapQA'/phase/'HeroQA.log').read_text('utf-8',errors='replace')
         if 'LocalLootQA ok=1' not in logdata:raise ValueError('Chart or goods failed to persist')
