@@ -17,6 +17,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $python = 'D:\EPIC\UE_5.9\Engine\Binaries\ThirdParty\Python3\Win64\python.exe'
+          if (!(Test-Path -LiteralPath $python)) {$python = "python.exe"}
           @'
           from pathlib import Path
           import os,re,shutil
