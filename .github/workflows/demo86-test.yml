@@ -16,7 +16,7 @@ jobs:
         run: |
           $ErrorActionPreference='Stop'
           $revision='c3f17046d5eaada9a97cf3707104f6e424581e6e'
-          $dir='D:\DZBuilds\Duel115'
+          $dir='D:\dz\Builds\Duel115'
           $engine='D:\EPIC\UE_5.9'
           $src=Join-Path $dir 'src'
           $project=Join-Path $src 'unreal\SurvivalStarter'
