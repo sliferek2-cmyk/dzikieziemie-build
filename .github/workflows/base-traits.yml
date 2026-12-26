@@ -26,7 +26,7 @@ jobs:
               }
             }
           }
-          $root='D:\DZBuilds'
+          $root='D:\dz\Builds'
           # Verify only the managed demo and the dedicated QA slots.
           $good="$root\DzikieZiemie"
           Assert-PlainTree $good

@@ -26,7 +26,7 @@ jobs:
           if ((git -C $work rev-parse FETCH_HEAD) -ne $env:GITHUB_SHA) {throw 'Revision mismatch'}
           git -C $work -c core.autocrlf=false checkout -q FETCH_HEAD -- MapaWin64.py MainWin64.py InstallLevels.py ReleaseLoot.py Poziomy.md
           if ($LASTEXITCODE) {throw 'The script or patch is missing'}
-          if ((Get-FileHash -LiteralPath (Join-Path $work 'MapaWin64.py')).Hash -ne '5968bc6e8f7d1dd13cf5ecb22d062f98d201187fa84f4adec80719aa3db5e9e3') {throw 'Unexpected file MapaWin64.py'}
+          if ((Get-FileHash -LiteralPath (Join-Path $work 'MapaWin64.py')).Hash -ne '1276b4be44de0b53bec3e45d78cfc5bab7e21779c2beb474d149f8b1af4c73b7') {throw 'Unexpected file MapaWin64.py'}
           if ((Get-FileHash -LiteralPath (Join-Path $work 'MainWin64.py')).Hash -ne '736ab6f969f204008f2992748c01d3355c96994b15ce8e62ebb44e2f4cef0cb0') {throw 'Unexpected file MainWin64.py'}
           if ((Get-FileHash -LiteralPath (Join-Path $work 'InstallLevels.py')).Hash -ne '651ca842eef7bd4c8acdf594919291728f44ab9aa0c90052de42f096b8406de0') {throw 'Unexpected file InstallLevels.py'}
           if ((Get-FileHash -LiteralPath (Join-Path $work 'ReleaseLoot.py')).Hash -ne '72756bf2ab2d4c8a7baf438907d025d380967f908a947a86d9083597b3246b80') {throw 'Unexpected file ReleaseLoot.py'}
@@ -89,7 +89,7 @@ jobs:
         run: |
           $ErrorActionPreference='Stop'
           $dir=$env:CHECK_DIR
-          if (!$dir -or (Split-Path -Parent $dir) -ne 'D:\DZBuilds' -or (Split-Path -Leaf $dir) -notlike 'main-*') {throw 'Missing QA directory'}
+          if (!$dir -or (Split-Path -Parent $dir) -ne 'D:\dz\Builds' -or (Split-Path -Leaf $dir) -notlike 'main-*') {throw 'Missing QA directory'}
           $delivery=$dir
           $game="$dir\build\Windows"
           $exe="$game\SurvivalStarter\Binaries\Win64\SurvivalStarter.exe"
@@ -155,7 +155,7 @@ jobs:
         run: |
           $ErrorActionPreference='Stop'
           $work=$env:TRANSFER
-          if ((Get-FileHash -LiteralPath (Join-Path $work 'MapaWin64.py')).Hash -ne '5968bc6e8f7d1dd13cf5ecb22d062f98d201187fa84f4adec80719aa3db5e9e3') {throw 'Unexpected file MapaWin64.py'}
+          if ((Get-FileHash -LiteralPath (Join-Path $work 'MapaWin64.py')).Hash -ne '1276b4be44de0b53bec3e45d78cfc5bab7e21779c2beb474d149f8b1af4c73b7') {throw 'Unexpected file MapaWin64.py'}
           if ((Get-FileHash -LiteralPath (Join-Path $work 'MainWin64.py')).Hash -ne '736ab6f969f204008f2992748c01d3355c96994b15ce8e62ebb44e2f4cef0cb0') {throw 'Unexpected file MainWin64.py'}
           if ((Get-FileHash -LiteralPath (Join-Path $work 'InstallLevels.py')).Hash -ne '651ca842eef7bd4c8acdf594919291728f44ab9aa0c90052de42f096b8406de0') {throw 'Unexpected file InstallLevels.py'}
           if ((Get-FileHash -LiteralPath (Join-Path $work 'ReleaseLoot.py')).Hash -ne '72756bf2ab2d4c8a7baf438907d025d380967f908a947a86d9083597b3246b80') {throw 'Unexpected file ReleaseLoot.py'}

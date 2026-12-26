@@ -15,5 +15,5 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference='Stop'
-          $log='D:\DZBuilds\main-7kd5udl6\build.log'
+          $log='D:\dz\Builds\main-7kd5udl6\build.log'
           Get-Content -LiteralPath $log -Encoding UTF8 | Select-String -Pattern 'error C[0-9]+|error LNK|Error:|: error |fatal error|BUILD FAILED|CompilationResultException|ExitCode=|exception:' | Select-Object -Last 35 | ForEach-Object { $_.Line.Substring(0,[Math]::Min(300,$_.Line.Length)) }

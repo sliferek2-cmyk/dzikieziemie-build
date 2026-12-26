@@ -12,7 +12,7 @@ import tempfile
 import zipfile
 
 HOME = Path(__file__).resolve().parent
-ROOT = Path(r'D:\DZBuilds')
+ROOT = Path(r'D:\dz\Builds')
 ENGINE = Path(r'D:\EPIC\UE_5.9')
 BASE = 'b6dd79179bcf4c890f8e1223903f9139d332a9bd'
 PATCH = HOME / '01-Mapa-po-FieldMouse.patch'

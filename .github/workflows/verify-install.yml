@@ -26,7 +26,7 @@ jobs:
               }
             }
           }
-          $root='D:\DZBuilds'
+          $root='D:\dz\Builds'
           $new="$root\DzikieZiemie"
           $old="$root\Previous-51448137776"
           $delivery="$root\Changes\51448137776"

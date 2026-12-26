@@ -257,7 +257,7 @@ def main():
     """Never start an installation or touch the player's copy of Windows."""
     import importlib.util
     mode=sys.argv[1]
-    drive=Path(r'D:\DZBuilds')
+    drive=Path(r'D:\dz\Builds')
     win, verifier=verify_source(drive)
     if shutil.disk_usage(drive).free < 9*1024**3:
         raise ValueError('Not enough free space for an isolated test')

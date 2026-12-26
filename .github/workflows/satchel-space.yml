@@ -17,7 +17,7 @@ jobs:
           $ErrorActionPreference='Stop'
           Write-Host "Available GiB" ((Get-PSDrive D).Free/1GB)
           foreach ($name in 'film-ssb60um3','main-ktwaf2cp','main-7kd5udl6','bio-5i833jgo','main-pkprvwrb','bio-tfhseolm','main-oy8g7dhc','main-wxw8a61j') {
-            $root="D:\DZBuilds\$name\src\unreal\SurvivalStarter"
+            $root="D:\dz\Builds\$name\src\unreal\SurvivalStarter"
             if (Test-Path $root) {
               foreach ($path in 'Binaries','Saved\Cooked','Saved\StagedBuilds','Intermediate') {
                 if (Test-Path "$root\$path") {

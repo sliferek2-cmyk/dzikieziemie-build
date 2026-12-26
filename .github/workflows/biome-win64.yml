@@ -29,7 +29,7 @@ jobs:
           $test = Join-Path $work 'MapaWin64.py'
           $text = [IO.File]::ReadAllText($test).Replace("`r`n", "`n")
           $digest = [Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($text))
-          if ([BitConverter]::ToString($digest).Replace('-', '') -ne '5968bc6e8f7d1dd13cf5ecb22d062f98d201187fa84f4adec80719aa3db5e9e3') {throw 'Unexpected test script'}
+          if ([BitConverter]::ToString($digest).Replace('-', '') -ne '1276b4be44de0b53bec3e45d78cfc5bab7e21779c2beb474d149f8b1af4c73b7') {throw 'Unexpected test script'}
           $python = 'D:\EPIC\UE_5.9\Engine\Binaries\ThirdParty\Python3\Win64\python.exe'
           if (!(Test-Path -LiteralPath $python)) {$python = 'python.exe'}
           $main = Join-Path $work 'BiomeWin64.py'

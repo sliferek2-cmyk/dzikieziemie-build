@@ -20,7 +20,7 @@ jobs:
           @'
           from pathlib import Path
           import os, subprocess, shutil, tempfile, re, stat
-          root = Path(r'D:\DZBuilds')
+          root = Path(r'D:\dz\Builds')
           folder = root / 'main-pkprvwrb'
           src = folder / 'src'
           game = folder / 'build/Windows'
@@ -59,15 +59,15 @@ jobs:
         if: always() && !cancelled()
         shell: powershell
         env:
-          CHECK_DIR: D:\DZBuilds\main-pkprvwrb
+          CHECK_DIR: D:\dz\Builds\main-pkprvwrb
         run: |
           $ErrorActionPreference='Stop'
           $dir=$env:CHECK_DIR
-          if (!$dir -or (Split-Path -Parent $dir) -ne 'D:\DZBuilds' -or (Split-Path -Leaf $dir) -notlike 'main-*') {throw 'Missing QA directory'}
+          if (!$dir -or (Split-Path -Parent $dir) -ne 'D:\dz\Builds' -or (Split-Path -Leaf $dir) -notlike 'main-*') {throw 'Missing QA directory'}
           if ((git -C "$dir\src" rev-parse HEAD) -ne 'd37b8c0c52145b767e952cdec1d9b02ce1737d0f') {throw 'Wrong game revision'}
           Select-String -Path "$dir\server-0.log" -Pattern 'DZLAN PASS host=.+|NetworkFailure|TravelFailure|Fatal error|Ensure condition failed' | Select-Object -Last 3 | ForEach-Object {Write-Host "Original host:" $_.Matches[0].Value}
           $source="$dir\build\Windows"
-          $dir="D:\DZBuilds\main-lan-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          $dir="D:\dz\Builds\main-lan-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
           New-Item -ItemType Directory -Path "$dir\build" -ErrorAction Stop | Out-Null
           Copy-Item -LiteralPath $source -Destination "$dir\build\Windows" -Recurse
           $delivery=$dir
