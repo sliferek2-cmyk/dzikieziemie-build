@@ -1,0 +1,130 @@
+name: DZ main Win64 - instalacja biomow 880a3dd
+on:
+  push:
+    branches: [codex/dz-mapa-857a]
+    paths: [.github/workflows/release-biomes.yml]
+permissions: {}
+jobs:
+  test:
+    if: github.repository == 'sliferek2-cmyk/dzikieziemie-build' && github.actor == 'sliferek2-cmyk'
+    runs-on: [self-hosted, Windows, X64, ue59]
+    concurrency: dz-win64-local
+    timeout-minutes: 120
+    steps:
+      - name: Build clean game main and run solo, reload and duel tests
+        id: test_map
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:GIT_TERMINAL_PROMPT = '0'
+          $work = Join-Path $env:RUNNER_TEMP "map-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          New-Item -ItemType Directory -Path $work | Out-Null
+          git -C $work init -q
+          if ($LASTEXITCODE) {throw 'Cannot prepare transfer'}
+          git -C $work fetch -q --no-tags --depth=1 https://github.com/sliferek2-cmyk/dzikieziemie-build.git $env:GITHUB_SHA
+          if ($LASTEXITCODE) {throw 'Cannot fetch the test revision'}
+          if ((git -C $work rev-parse FETCH_HEAD) -ne $env:GITHUB_SHA) {throw 'Revision mismatch'}
+          git -C $work -c core.autocrlf=false checkout -q FETCH_HEAD -- MapaWin64.py MainWin64.py InstallLevels.py ReleaseBiomes.py Poziomy.md
+          if ($LASTEXITCODE) {throw 'The script or patch is missing'}
+          if ((Get-FileHash -LiteralPath (Join-Path $work 'MapaWin64.py')).Hash -ne '5968bc6e8f7d1dd13cf5ecb22d062f98d201187fa84f4adec80719aa3db5e9e3') {throw 'Unexpected file MapaWin64.py'}
+          if ((Get-FileHash -LiteralPath (Join-Path $work 'MainWin64.py')).Hash -ne '736ab6f969f204008f2992748c01d3355c96994b15ce8e62ebb44e2f4cef0cb0') {throw 'Unexpected file MainWin64.py'}
+          if ((Get-FileHash -LiteralPath (Join-Path $work 'InstallLevels.py')).Hash -ne '651ca842eef7bd4c8acdf594919291728f44ab9aa0c90052de42f096b8406de0') {throw 'Unexpected file InstallLevels.py'}
+          if ((Get-FileHash -LiteralPath (Join-Path $work 'ReleaseBiomes.py')).Hash -ne '68d450e078066837955868e0ec1d1524508754d4b713512d6e4b355e8d4247eb') {throw 'Unexpected file ReleaseBiomes.py'}
+          if ((Get-FileHash -LiteralPath (Join-Path $work 'Poziomy.md')).Hash -ne '4db98897ec54340e41ec6bd6da1d51fedf0e3bd4affe7fe258bb54269dd49a17') {throw 'Unexpected file Poziomy.md'}
+          $python = 'D:\EPIC\UE_5.9\Engine\Binaries\ThirdParty\Python3\Win64\python.exe'
+          if (!(Test-Path -LiteralPath $python)) {$python = 'python.exe'}
+          "work=$work" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          & $python -B (Join-Path $work 'ReleaseBiomes.py') build
+          if ($LASTEXITCODE) {throw 'Test failed. See the local log in the new map directory.'}
+          $report = Join-Path $work 'Mapa-wyniki.zip'
+          if (!(Test-Path -LiteralPath $report -PathType Leaf)) {throw 'Missing QA report'}
+          "report=$report" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+      - name: Keep the ten gameplay captures and their version
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: DZ-main-biomy-Win64
+          path: ${{ steps.test_map.outputs.report }}
+          if-no-files-found: error
+          retention-days: 7
+      - name: Verify LAN host and guest after restart on loopback
+        shell: powershell
+        env:
+          CHECK_DIR: ${{ steps.test_map.outputs.folder }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $dir=$env:CHECK_DIR
+          if (!$dir -or (Split-Path -Parent $dir) -ne 'D:\DZBuilds' -or (Split-Path -Leaf $dir) -notlike 'main-*') {throw 'Missing QA directory'}
+          $delivery=$dir
+          $game="$dir\build\Windows"
+          $exe="$game\SurvivalStarter\Binaries\Win64\SurvivalStarter.exe"
+          if (Test-Path "$game\SurvivalStarter\Saved") {Move-Item -LiteralPath "$game\SurvivalStarter\Saved" -Destination "$dir\SoloQA"}
+          # Launch separate game processes on loopback. Keep the two save directories isolated.
+          $guestDir="$dir\Guest"
+          Copy-Item -LiteralPath $game -Destination $guestDir -Recurse
+          $guestExe="$guestDir\SurvivalStarter\Binaries\Win64\SurvivalStarter.exe"
+          $pictures="$delivery\Screens"
+          New-Item -ItemType Directory -Path $pictures | Out-Null
+          # Fail with a limited diagnostic summary, never publish user logs.
+          function Wait-LanEvent($proc,$logPath,$marker) {
+            for($i=0;$i -lt 100;$i++){
+              if ((Test-Path $logPath) -and (Select-String -LiteralPath $logPath -SimpleMatch $marker -Quiet)) {Write-Host $marker;return}
+              if ($proc.HasExited) {break}
+              Start-Sleep -Seconds 1
+            }
+            if (Test-Path $logPath) {
+              Select-String -Path $logPath -Pattern 'DZLAN PASS host=.+|NetworkFailure|TravelFailure|Join succeeded|Fatal error|Ensure condition failed' | Select-Object -Last 8 | ForEach-Object {Write-Host $_.Matches[0].Value}
+            }
+            throw "Game did not confirm $marker"
+          }
+          # End only the exact acceptance-test instance started by this run.
+          function Stop-TestGame($proc) {
+            if ($proc -and !$proc.HasExited) {$proc.Kill(); $null=$proc.WaitForExit(20000)}
+          }
+          foreach ($load in 0,1) {
+            $server=$null
+            $client=$null
+            $common=@('-DZLanQA','-dx11','-RenderOffscreen','-unattended','-nosound','-windowed','-ResX=1600','-ResY=900','-NoSteam','-FORCELOGFLUSH','-ExecCmds="t.MaxFPS 30"')
+            if ($load) {$common+='-DZLanRead'}
+            $hostLog="$dir\server-$load.log"
+            $peerLog="$dir\guest-$load.log"
+            $port=17880+$load
+            try {
+              $server=Start-Process $exe -ArgumentList (@('/Game/Maps/SurvivalMap?listen',"-port=$port",'-MULTIHOME=127.0.0.1',"-abslog=$hostLog")+$common) -WorkingDirectory (Split-Path $exe) -PassThru
+              Wait-LanEvent $server $hostLog "DZLAN PASS host=1 reload=$load xp=10 level=2 talent=1 attribute=1"
+              $client=Start-Process $guestExe -ArgumentList (@("127.0.0.1:$port","-abslog=$peerLog")+$common) -WorkingDirectory (Split-Path $guestExe) -PassThru
+              Wait-LanEvent $client $peerLog "DZLAN PASS host=0 reload=$load xp=20 level=3 talent=1 attribute=1"
+              Start-Sleep -Seconds 3
+              if ($server.HasExited -or $client.HasExited) {throw 'LAN session closed early'}
+              $pic=if($load){'Cechy.png'}else{'Umiejetnosci.png'}
+              $shot=Get-ChildItem "$game\SurvivalStarter\Saved" -Recurse -File -Filter $pic | Select-Object -First 1
+              if (!$shot -or $shot.Length -lt 4096) {throw "Missing render $pic"}
+              Copy-Item -LiteralPath $shot.FullName -Destination "$pictures\$pic"
+              Write-Host "Verified $pic $($shot.Length) bytes"
+              if (!$load) {
+                Stop-TestGame $client
+                Start-Sleep -Seconds 6
+                $peerLog="$dir\return.log"
+                $client=Start-Process $guestExe -ArgumentList (@("127.0.0.1:$port",'-DZLanRead',"-abslog=$peerLog")+$common) -WorkingDirectory (Split-Path $guestExe) -PassThru
+                Wait-LanEvent $client $peerLog 'DZLAN PASS host=0 reload=1 xp=20 level=3 talent=1 attribute=1'
+                if ($server.HasExited) {throw 'Lost host on guest return'}
+                Write-Host "Guest rejoin PASS"
+              }
+            } finally {Stop-TestGame $client; Stop-TestGame $server}
+          }
+      - name: Confirm biome meshes and install the verified package with rollback
+        shell: powershell
+        env:
+          CHECK_DIR: ${{ steps.test_map.outputs.folder }}
+          TRANSFER: ${{ steps.test_map.outputs.work }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $work=$env:TRANSFER
+          if ((Get-FileHash -LiteralPath (Join-Path $work 'MapaWin64.py')).Hash -ne '5968bc6e8f7d1dd13cf5ecb22d062f98d201187fa84f4adec80719aa3db5e9e3') {throw 'Unexpected file MapaWin64.py'}
+          if ((Get-FileHash -LiteralPath (Join-Path $work 'MainWin64.py')).Hash -ne '736ab6f969f204008f2992748c01d3355c96994b15ce8e62ebb44e2f4cef0cb0') {throw 'Unexpected file MainWin64.py'}
+          if ((Get-FileHash -LiteralPath (Join-Path $work 'InstallLevels.py')).Hash -ne '651ca842eef7bd4c8acdf594919291728f44ab9aa0c90052de42f096b8406de0') {throw 'Unexpected file InstallLevels.py'}
+          if ((Get-FileHash -LiteralPath (Join-Path $work 'ReleaseBiomes.py')).Hash -ne '68d450e078066837955868e0ec1d1524508754d4b713512d6e4b355e8d4247eb') {throw 'Unexpected file ReleaseBiomes.py'}
+          if ((Get-FileHash -LiteralPath (Join-Path $work 'Poziomy.md')).Hash -ne '4db98897ec54340e41ec6bd6da1d51fedf0e3bd4affe7fe258bb54269dd49a17') {throw 'Unexpected file Poziomy.md'}
+          $python = 'D:\EPIC\UE_5.9\Engine\Binaries\ThirdParty\Python3\Win64\python.exe'
+          if (!(Test-Path -LiteralPath $python)) {$python = 'python.exe'}
+          & $python -B (Join-Path $work 'ReleaseBiomes.py') promote
+          if ($LASTEXITCODE) {throw 'Promotion failed'}
