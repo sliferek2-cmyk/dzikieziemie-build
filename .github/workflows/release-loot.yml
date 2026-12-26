@@ -1,4 +1,4 @@
-name: DZ main Win64 - 10 biomow i sakwa 6ac6bc7
+name: DZ main Win64 - 10 biomow i sakwa a685f38
 on:
   push:
     branches: [codex/dz-mapa-857a]
@@ -29,7 +29,7 @@ jobs:
           if ((Get-FileHash -LiteralPath (Join-Path $work 'MapaWin64.py')).Hash -ne '5968bc6e8f7d1dd13cf5ecb22d062f98d201187fa84f4adec80719aa3db5e9e3') {throw 'Unexpected file MapaWin64.py'}
           if ((Get-FileHash -LiteralPath (Join-Path $work 'MainWin64.py')).Hash -ne '736ab6f969f204008f2992748c01d3355c96994b15ce8e62ebb44e2f4cef0cb0') {throw 'Unexpected file MainWin64.py'}
           if ((Get-FileHash -LiteralPath (Join-Path $work 'InstallLevels.py')).Hash -ne '651ca842eef7bd4c8acdf594919291728f44ab9aa0c90052de42f096b8406de0') {throw 'Unexpected file InstallLevels.py'}
-          if ((Get-FileHash -LiteralPath (Join-Path $work 'ReleaseLoot.py')).Hash -ne '924efbe4a1f5ef1e905f7887b3fa39b98ff86acb1970ebfc4c1f55fe17b2b83a') {throw 'Unexpected file ReleaseLoot.py'}
+          if ((Get-FileHash -LiteralPath (Join-Path $work 'ReleaseLoot.py')).Hash -ne '72756bf2ab2d4c8a7baf438907d025d380967f908a947a86d9083597b3246b80') {throw 'Unexpected file ReleaseLoot.py'}
           if ((Get-FileHash -LiteralPath (Join-Path $work 'Poziomy.md')).Hash -ne '4db98897ec54340e41ec6bd6da1d51fedf0e3bd4affe7fe258bb54269dd49a17') {throw 'Unexpected file Poziomy.md'}
           $python = 'D:\EPIC\UE_5.9\Engine\Binaries\ThirdParty\Python3\Win64\python.exe'
           if (!(Test-Path -LiteralPath $python)) {$python = 'python.exe'}
@@ -43,7 +43,7 @@ jobs:
           def free():
               return shutil.disk_usage(root).free / 1024**3
           print('Available GiB before',round(free(),2),flush=True)
-          for name,rev in [('bio-5i833jgo','fc28aee7719e7ba0e42b486f8e60509a382f3bc2'),('main-pkprvwrb','d37b8c0c52145b767e952cdec1d9b02ce1737d0f'),
+          for name,rev in [('main-7kd5udl6','6ac6bc753719b6b37b32d8ea84bce727e526bdd6'),('bio-5i833jgo','fc28aee7719e7ba0e42b486f8e60509a382f3bc2'),('main-pkprvwrb','d37b8c0c52145b767e952cdec1d9b02ce1737d0f'),
                            ('bio-tfhseolm','248d307a4f457dc27eae767cb31206c4debd142a'),
                            ('main-oy8g7dhc',install.BASE),('main-wxw8a61j',install.BASE)]:
               if free()>=16.0:break
@@ -68,6 +68,7 @@ jobs:
           '@ | & $python -B -
             if ($LASTEXITCODE) {throw 'QA scratch check failed'}
           } finally {Pop-Location}
+          $env:PYTHONIOENCODING='utf-8'
           "work=$work" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           & $python -B (Join-Path $work 'ReleaseLoot.py') build
           if ($LASTEXITCODE) {throw 'Test failed. See the local log in the new map directory.'}
@@ -157,7 +158,7 @@ jobs:
           if ((Get-FileHash -LiteralPath (Join-Path $work 'MapaWin64.py')).Hash -ne '5968bc6e8f7d1dd13cf5ecb22d062f98d201187fa84f4adec80719aa3db5e9e3') {throw 'Unexpected file MapaWin64.py'}
           if ((Get-FileHash -LiteralPath (Join-Path $work 'MainWin64.py')).Hash -ne '736ab6f969f204008f2992748c01d3355c96994b15ce8e62ebb44e2f4cef0cb0') {throw 'Unexpected file MainWin64.py'}
           if ((Get-FileHash -LiteralPath (Join-Path $work 'InstallLevels.py')).Hash -ne '651ca842eef7bd4c8acdf594919291728f44ab9aa0c90052de42f096b8406de0') {throw 'Unexpected file InstallLevels.py'}
-          if ((Get-FileHash -LiteralPath (Join-Path $work 'ReleaseLoot.py')).Hash -ne '924efbe4a1f5ef1e905f7887b3fa39b98ff86acb1970ebfc4c1f55fe17b2b83a') {throw 'Unexpected file ReleaseLoot.py'}
+          if ((Get-FileHash -LiteralPath (Join-Path $work 'ReleaseLoot.py')).Hash -ne '72756bf2ab2d4c8a7baf438907d025d380967f908a947a86d9083597b3246b80') {throw 'Unexpected file ReleaseLoot.py'}
           if ((Get-FileHash -LiteralPath (Join-Path $work 'Poziomy.md')).Hash -ne '4db98897ec54340e41ec6bd6da1d51fedf0e3bd4affe7fe258bb54269dd49a17') {throw 'Unexpected file Poziomy.md'}
           $python = 'D:\EPIC\UE_5.9\Engine\Binaries\ThirdParty\Python3\Win64\python.exe'
           if (!(Test-Path -LiteralPath $python)) {$python = 'python.exe'}
