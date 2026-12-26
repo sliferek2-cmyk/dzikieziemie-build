@@ -1,0 +1,25 @@
+name: DZ main Win64 - Sprawdzenie instalacji 83c69ed
+on:
+  push:
+    branches: [codex/dz-mapa-857a]
+    paths: [.github/workflows/forge-finish.yml]
+permissions: {}
+jobs:
+  test:
+    if: github.repository == 'sliferek2-cmyk/dzikieziemie-build' && github.actor == 'sliferek2-cmyk'
+    runs-on: [self-hosted, Windows, X64, ue59]
+    concurrency: dz-win64-local
+    timeout-minutes: 120
+    steps:
+      - name: Compare installed tracked file names against previous revision
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $root='D:\dz\Builds'
+          $src="$root\DzikieZiemie\src"
+          git --no-optional-locks -C $src rev-parse HEAD
+          Get-Content -LiteralPath "$root\DzikieZiemie\.dz-managed" -TotalCount 1
+          git --no-optional-locks -C $src -c core.autocrlf=false diff --no-ext-diff --stat=100,75,25 HEAD --
+          git --no-optional-locks -C $src -c core.autocrlf=false diff --no-ext-diff --ignore-cr-at-eol --stat=100,75,25 HEAD --
+          git --no-optional-locks -C $src -c core.autocrlf=false diff --cached --stat=100,75,25 HEAD --
+          Write-Host "Free GiB" ((Get-PSDrive D).Free/1GB)
