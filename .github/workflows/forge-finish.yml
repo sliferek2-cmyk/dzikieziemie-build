@@ -23,3 +23,15 @@ jobs:
           git --no-optional-locks -C $src -c core.autocrlf=false diff --no-ext-diff --ignore-cr-at-eol --stat=100,75,25 HEAD --
           git --no-optional-locks -C $src -c core.autocrlf=false diff --cached --stat=100,75,25 HEAD --
           Write-Host "Free GiB" ((Get-PSDrive D).Free/1GB)
+          $files=@('SurvivalArt.cpp','SurvivalCharacter.cpp','SurvivalCharacter.h','SurvivalDuel.cpp')
+          foreach($file in $files) {
+            Write-Host $file (Get-FileHash -LiteralPath "$src\unreal\SurvivalStarter\Source\SurvivalStarter\$file").Hash
+          }
+          $extra=@(git --no-optional-locks -C $src ls-files --others --exclude-standard -- unreal/SurvivalStarter/Source)
+          Write-Host 'Extra source count' $extra.Count
+          $extra | Where-Object {$_ -match '/Survival[A-Za-z0-9_]+\.(h|cpp|inl)$'} | Select-Object -First 12
+          $qa="$root\main-siz3dmbu"
+          git --no-optional-locks -C $src -c core.autocrlf=false diff --no-ext-diff --binary --output="$env:RUNNER_TEMP\local-$env:GITHUB_RUN_ID.patch" HEAD -- unreal/SurvivalStarter/Source
+          if ($LASTEXITCODE) {throw 'Cannot compare'}
+          git --no-optional-locks -C "$qa\src" -c core.autocrlf=false apply --check --whitespace=nowarn "$env:RUNNER_TEMP\local-$env:GITHUB_RUN_ID.patch"
+          if ($LASTEXITCODE) {throw 'Conflict with new main'}
