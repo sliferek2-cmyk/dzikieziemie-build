@@ -13,7 +13,7 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference='Stop'
-          $root='D:\DZBuilds'
+          $root='D:\dz\Builds'
           $legacy="$root\Duel115"
           $good="$root\DzikieZiemie"
           $src="$legacy\src"

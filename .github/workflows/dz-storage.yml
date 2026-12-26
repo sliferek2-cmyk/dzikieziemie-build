@@ -26,7 +26,7 @@ jobs:
               }
             }
           }
-          $root='D:\DZBuilds'
+          $root='D:\dz\Builds'
           $dir=Join-Path $root "candidate-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
           if ((Get-Item $root).Attributes -band 1024) {throw 'Linked build root'}
           New-Item -ItemType Directory -Path $dir | Out-Null

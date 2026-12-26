@@ -14,8 +14,8 @@ jobs:
         run: |
           # Only report counts, version and available disk space.
           $ErrorActionPreference='Stop'
-          $root='D:\DZBuilds\DzikieZiemie'
-          foreach ($dir in 'D:\DZBuilds',$root,"$root\src","$root\Windows") {
+          $root='D:\dz\Builds\DzikieZiemie'
+          foreach ($dir in 'D:\dz\Builds',$root,"$root\src","$root\Windows") {
             if ((Get-Item -LiteralPath $dir).Attributes -band 1024) {throw 'Linked root'}
           }
           $base=git -C "$root\src" rev-parse HEAD

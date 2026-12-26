@@ -40,12 +40,12 @@ jobs:
         run: |
           # Reserve short, unique paths on D and reject redirected directories.
           $ErrorActionPreference='Stop'
-          $root='D:\DZBuilds\Editor'
+          $root='D:\dz\Builds\Editor'
           $key="run-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
           $work=Join-Path $root $key
           $tmp=Join-Path 'D:\DZTemp' $key
           if((Get-PSDrive D).Free -lt 12GB){throw 'Less than 12 GiB free on D'}
-          foreach($p in 'D:\DZBuilds',$root,'D:\DZTemp','D:\DZCache','D:\DZCache\Zen','D:\DZCache\FileSystem'){
+          foreach($p in 'D:\dz\Builds',$root,'D:\DZTemp','D:\DZCache','D:\DZCache\Zen','D:\DZCache\FileSystem'){
             [IO.Directory]::CreateDirectory($p) | Out-Null
             if((Get-Item -LiteralPath $p).Attributes -band 1024){throw "Unexpected link: $p"}
           }
@@ -319,7 +319,7 @@ jobs:
             catch {if((Test-Path $old) -and !(Test-Path $good)){[IO.Directory]::Move($old,$good)};throw}
             if(Test-Path $old){Remove-Item -LiteralPath $old -Recurse -Force}
           }
-          $root='D:\DZBuilds\Editor'
+          $root='D:\dz\Builds\Editor'
           $key="run-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
           if($env:DZ_WORK -ne "$root\$key" -or $env:DZ_TMP -ne "D:\DZTemp\$key"){throw 'Unexpected run paths'}
           try {Publish-Build $root $env:DZ_WORK ($env:DZ_RESULT -eq 'success')}

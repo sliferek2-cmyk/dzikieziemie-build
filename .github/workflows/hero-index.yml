@@ -13,5 +13,5 @@ jobs:
         shell: powershell
         run: |
           # Read tracked paths of the verified source only.
-          $src='D:\DZBuilds\DzikieZiemie\src'
+          $src='D:\dz\Builds\DzikieZiemie\src'
           git -C $src ls-tree -r --name-only 857af59afe8ad7c0649f961d76c838ac843149f5 | Where-Object {$_ -match 'SurvivalStarter/Source/SurvivalStarter/[^/]+\.cpp$|\.md$' -and $_ -notmatch 'ThirdParty|vendor'} | ForEach-Object {$_ -replace '^unreal/SurvivalStarter/Source/SurvivalStarter/',''}

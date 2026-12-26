@@ -14,7 +14,7 @@ jobs:
         run: |
           # Report aggregate sizes only for project outputs. Skip linked directories.
           $ErrorActionPreference='Stop'
-          $legacy='D:\DZBuilds\Duel115'
+          $legacy='D:\dz\Builds\Duel115'
           if ((Get-Item $legacy).Attributes -band 1024) {throw 'Linked legacy root'}
           foreach ($item in Get-ChildItem -LiteralPath $legacy -Directory) {
             if ($item.Attributes -band 1024) {continue}
