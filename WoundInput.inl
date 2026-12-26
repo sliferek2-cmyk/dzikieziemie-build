@@ -77,9 +77,9 @@
             }
             if(TourEye.IsValid()){
                 const auto Front=Beast->GetActorForwardVector();
-                const auto FocusPoint=Centre+FVector(0,0,Take==3?50.:Take==1 && F<236?25.:0.);
-                const double Reach=Take==3?222.:Kind==1?284.:339.;
-                const double Arc=.84+.26*FMath::Sin((F-133)*.016);
+                const auto FocusPoint=Centre+FVector(0,0,Take==3?78.:Take==1?70.:0.);
+                const double Reach=Take==3?246.:Take==1?301.:Kind==1?436.:536.;
+                const double Arc=.84+.16*FMath::Sin((F-133)*.016);
                 const auto Eye=FocusPoint+(Front*FMath::Cos(Arc)+Across*(Sign*FMath::Sin(Arc)))*Reach+FVector(0,0,12.);
                 TourEye->SetActorLocationAndRotation(Eye,(FocusPoint-Eye).Rotation());
             }

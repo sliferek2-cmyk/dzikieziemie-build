@@ -33,6 +33,10 @@ def fresh():
     print('QA folder', folder, flush=True)
     checkout(folder)
     code=folder/'src/unreal/SurvivalStarter/Source/SurvivalStarter'
+    hud=code/'SurvivalHUD.cpp'
+    view=hud.read_text('utf-8')
+    assert view.count('    Super::DrawHUD();')==1
+    hud.write_text(view.replace('    Super::DrawHUD();','    Super::DrawHUD();\n    if(FParse::Param(FCommandLine::Get(),TEXT("BowCamera")))return;'),encoding='utf-8')
     duel=code/'SurvivalDuel.cpp'
     txt=duel.read_text('utf-8')
     anchor='    const bool Lesnik=FParse::Param'

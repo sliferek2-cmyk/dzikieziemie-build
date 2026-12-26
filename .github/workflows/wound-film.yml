@@ -34,8 +34,8 @@ jobs:
           $python = 'D:\EPIC\UE_5.9\Engine\Binaries\ThirdParty\Python3\Win64\python.exe'
           if (!(Test-Path -LiteralPath $python)) {$python = 'python.exe'}
           $env:PYTHONIOENCODING='utf-8'
-          if ((Get-FileHash -LiteralPath (Join-Path $work 'WoundWin64.py')).Hash -ne '591f6ff423c11b00b1ea73622f39c0b1d57749d26427044661201626054abd90') {throw 'Unexpected file WoundWin64.py'}
-          if ((Get-FileHash -LiteralPath (Join-Path $work 'WoundInput.inl')).Hash -ne '676f9cdfb105d9752fd6d35ecf997f9bc262335f3e9ba0e15e76d2073bba4c33') {throw 'Unexpected file WoundInput.inl'}
+          if ((Get-FileHash -LiteralPath (Join-Path $work 'WoundWin64.py')).Hash -ne 'e9c860754b8602cf67dded5214ef1c97ae136b154e5521dcbca07282218d4907') {throw 'Unexpected file WoundWin64.py'}
+          if ((Get-FileHash -LiteralPath (Join-Path $work 'WoundInput.inl')).Hash -ne '50f6c483d73835ab97da387077dfec4fbe4a2f884ea305730421b44c36044d95') {throw 'Unexpected file WoundInput.inl'}
           & $python -B (Join-Path $work 'WoundWin64.py')
           if ($LASTEXITCODE) {throw 'Test failed. See the local log in the new map directory.'}
       - name: Encode gameplay frames
