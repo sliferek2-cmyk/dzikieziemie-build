@@ -1,0 +1,19 @@
+name: UE Win64 - diagnostics main-7kd5udl6
+on:
+  push:
+    branches: [codex/dz-mapa-857a]
+    paths: [.github/workflows/loot-diagnostics.yml]
+permissions: {}
+jobs:
+  test:
+    if: github.repository == 'sliferek2-cmyk/dzikieziemie-build' && github.actor == 'sliferek2-cmyk'
+    runs-on: [self-hosted, Windows, X64, ue59]
+    concurrency: dz-win64-local
+    timeout-minutes: 120
+    steps:
+      - name: Summarize game build errors
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $log='D:\DZBuilds\main-7kd5udl6\build.log'
+          Get-Content -LiteralPath $log -Encoding UTF8 | Select-String -Pattern 'error C[0-9]+|error LNK|Error:|: error |fatal error|BUILD FAILED|CompilationResultException|ExitCode=|exception:' | Select-Object -Last 35 | ForEach-Object { $_.Line.Substring(0,[Math]::Min(300,$_.Line.Length)) }
