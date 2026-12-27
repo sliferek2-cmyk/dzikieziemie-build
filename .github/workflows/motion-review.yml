@@ -1,4 +1,4 @@
-name: UE 5.9 locomotion and combat
+name: UE 5.9 main Win64 movement and combat
 on:
   push:
     branches: ['codex/motion-review-cf618aa']
@@ -6,12 +6,12 @@ permissions:
   contents: read
 jobs:
   build:
-    if: github.event.before == '5170f8920171ccf28c2c5c75894b2534b439dea9'
+    if: github.event.before == 'e52188d17825fcb76c4b902255259d502f020b4f'
     runs-on: [self-hosted, Windows, X64, ue59]
     timeout-minutes: 60
     env:
       UE_ROOT: 'D:\EPIC\UE_5.9'
-      REVISION: 'ba97f9ee210eb754ba1167ea5f954a594ce7137c'
+      REVISION: '26d6321a1c92ec7629f8926c9ea24b42130d2c18'
     steps:
       # Check installed engine before downloading any game code.
       - name: Preflight
@@ -101,7 +101,7 @@ jobs:
           if (!(Test-Path $index)) { throw 'Automation report missing' }
           $results = Get-Content $index -Raw | ConvertFrom-Json
           Write-Host "Succeeded: $($results.succeeded); warnings: $($results.succeededWithWarnings); failed: $($results.failed); not run: $($results.notRun)"
-          if (($results.succeeded + $results.succeededWithWarnings) -lt 1 -or $results.failed -ne 0 -or $results.notRun -ne 0 -or $results.inProcess -ne 0) { throw 'Automation suite incomplete or failed' }
+          if (($results.succeeded + $results.succeededWithWarnings) -lt 23 -or $results.failed -ne 0 -or $results.notRun -ne 0 -or $results.inProcess -ne 0) { throw 'Automation suite incomplete or failed' }
       # Opt-in: use the real renderer and game viewport, not a desktop screenshot.
       - name: Record movement and three duels
         if: "!cancelled() && (steps.native.outcome == 'success' || steps.native.outcome == 'failure')"
@@ -120,6 +120,8 @@ jobs:
           $log=Join-Path $env:DZ_REPORT 'Motion.log'
           & $editor "$env:DZ_PROJECT" "-ZenDataPath=D:\DZCache\Zen" -game /Game/Maps/SurvivalMap -DZOrcs -dx11 -Dolina1000 -DZCheck -DuelArena -DZMotionQA -UseFixedTimeStep -FPS=30 -RenderOffscreen -ResX=1280 -ResY=720 -unattended -nop4 -nosplash -nosound -stdout -FullStdOutLogOutput "-abslog=$log"
           if($LASTEXITCODE -ne 0){throw 'Motion capture failed'}
+          $poses=Get-Content -LiteralPath $log | Where-Object {$_ -match 'PoseQA t='}
+          if(!($poses -match 'air=1') -or !($poses -match 'low=1') -or !($poses -match 'land=0\.[1-9]')){throw 'Movement QA incomplete'}
           foreach($t in 30..504){
             $file=Join-Path $saved ('Motion-{0:D4}.png' -f $t)
             $im=[Drawing.Image]::FromFile($file)
@@ -216,7 +218,7 @@ jobs:
           if-no-files-found: error
 
 
-      - name: Clean isolated review
+      - name: Publish verified main editor and retain prior build
         if: always() && env.DZ_WORK != '' && env.DZ_TMP != ''
         shell: powershell
         env:
@@ -233,6 +235,20 @@ jobs:
           $root='D:\dz\Builds\Editor'
           $key="run-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
           if($env:DZ_WORK -ne "$root\$key" -or $env:DZ_TMP -ne "D:\DZTemp\$key"){throw 'Unexpected run paths'}
-          try {Assert-ManagedTree $env:DZ_WORK; Remove-Item -LiteralPath $env:DZ_WORK -Recurse -Force}
+          try {
+            Assert-ManagedTree $env:DZ_WORK
+            if($env:DZ_RESULT -ne 'success'){Remove-Item -LiteralPath $env:DZ_WORK -Recurse -Force; return}
+            $good=Join-Path $root 'LastGood'
+            $backup=Join-Path $root "Previous-$env:GITHUB_RUN_ID"
+            Assert-ManagedTree $good
+            if((Get-Content -LiteralPath "$good\.dz-managed" -First 1) -ne '9b0b8230f5d11c3505191e4c525fa5c8b69a1cab'){throw 'Previous build changed'}
+            if(!(Test-Path "$env:DZ_WORK\unreal\SurvivalStarter\Binaries\Win64\UnrealEditor-SurvivalStarter.dll")){throw 'Missing editor module'}
+            if((git -C $env:DZ_WORK rev-parse HEAD) -ne $env:REVISION){throw 'Checkout mismatch'}
+            Get-ChildItem -LiteralPath "$env:DZ_WORK\unreal\SurvivalStarter\Saved" -Filter 'Motion-????.png' -File | Remove-Item
+            [IO.Directory]::Move($good,$backup)
+            try {[IO.Directory]::Move($env:DZ_WORK,$good)}
+            catch {if(!(Test-Path $good)){[IO.Directory]::Move($backup,$good)};throw}
+            Write-Host "Published $(Get-Content -LiteralPath "$good\.dz-managed" -First 1) at $good, backup $backup"
+          }
           finally {Assert-ManagedTree $env:DZ_TMP; Remove-Item -LiteralPath $env:DZ_TMP -Force -Recurse}
 
