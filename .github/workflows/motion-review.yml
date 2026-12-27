@@ -1,4 +1,4 @@
-name: UE 5.9 main Win64 movement and combat
+name: UE 5.9 monster approach and combat
 on:
   push:
     branches: ['codex/motion-review-cf618aa']
@@ -6,12 +6,12 @@ permissions:
   contents: read
 jobs:
   build:
-    if: github.event.before == 'e52188d17825fcb76c4b902255259d502f020b4f'
+    if: github.event.before == '09de78778c3399e8817f9b4dd54acc8f62c25c18'
     runs-on: [self-hosted, Windows, X64, ue59]
     timeout-minutes: 60
     env:
       UE_ROOT: 'D:\EPIC\UE_5.9'
-      REVISION: '26d6321a1c92ec7629f8926c9ea24b42130d2c18'
+      REVISION: 'f2bd066f4b6dc29e357bb68805a5e7ef2f81f21b'
     steps:
       # Check installed engine before downloading any game code.
       - name: Preflight
@@ -80,7 +80,7 @@ jobs:
           $ErrorActionPreference='Stop'
           $source='D:\dz\Builds\Editor\LastGood'
           if((Get-Item -LiteralPath $source).Attributes -band 1024){throw 'Linked source'}
-          if((Get-Content -LiteralPath "$source\.dz-managed" -First 1) -ne '9b0b8230f5d11c3505191e4c525fa5c8b69a1cab'){throw 'Previous art revision mismatch'}
+          if((Get-Content -LiteralPath "$source\.dz-managed" -First 1) -ne '26d6321a1c92ec7629f8926c9ea24b42130d2c18'){throw 'Previous art revision mismatch'}
           $from=Join-Path $source 'unreal\SurvivalStarter\Content\SurvivalArt'
           $dest=Join-Path (Split-Path -Parent $env:DZ_PROJECT) 'Content\SurvivalArt'
           if(((Get-Item -LiteralPath $from).Attributes -band 1024) -or (Get-ChildItem -LiteralPath $from -Recurse -Force -Attributes ReparsePoint | Select-Object -First 1)){throw 'Unexpected link in art'}
@@ -103,7 +103,7 @@ jobs:
           Write-Host "Succeeded: $($results.succeeded); warnings: $($results.succeededWithWarnings); failed: $($results.failed); not run: $($results.notRun)"
           if (($results.succeeded + $results.succeededWithWarnings) -lt 23 -or $results.failed -ne 0 -or $results.notRun -ne 0 -or $results.inProcess -ne 0) { throw 'Automation suite incomplete or failed' }
       # Opt-in: use the real renderer and game viewport, not a desktop screenshot.
-      - name: Record movement and three duels
+      - name: Film three creature approaches and duels
         if: "!cancelled() && (steps.native.outcome == 'success' || steps.native.outcome == 'failure')"
         shell: powershell
         run: |
@@ -117,35 +117,25 @@ jobs:
           $codec=[Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object {$_.MimeType -eq 'image/jpeg'}
           $quality=New-Object Drawing.Imaging.EncoderParameters(1)
           $quality.Param[0]=[Drawing.Imaging.EncoderParameter]::new([Drawing.Imaging.Encoder]::Quality,[long]91)
-          $log=Join-Path $env:DZ_REPORT 'Motion.log'
-          & $editor "$env:DZ_PROJECT" "-ZenDataPath=D:\DZCache\Zen" -game /Game/Maps/SurvivalMap -DZOrcs -dx11 -Dolina1000 -DZCheck -DuelArena -DZMotionQA -UseFixedTimeStep -FPS=30 -RenderOffscreen -ResX=1280 -ResY=720 -unattended -nop4 -nosplash -nosound -stdout -FullStdOutLogOutput "-abslog=$log"
-          if($LASTEXITCODE -ne 0){throw 'Motion capture failed'}
-          $poses=Get-Content -LiteralPath $log | Where-Object {$_ -match 'PoseQA t='}
-          if(!($poses -match 'air=1') -or !($poses -match 'low=1') -or !($poses -match 'land=0\.[1-9]')){throw 'Movement QA incomplete'}
-          foreach($t in 30..504){
-            $file=Join-Path $saved ('Motion-{0:D4}.png' -f $t)
-            $im=[Drawing.Image]::FromFile($file)
-            try{$im.Save((Join-Path $out ('walk{0}-{1:D4}.jpg' -f [math]::Floor(($t-30)/95),$t)),$codec,$quality)}finally{$im.Dispose()}
-          }
           foreach($r in 0..2){
             $log=Join-Path $env:DZ_REPORT "duel-$r.log"
             $form=$r%4
             $angle=@()
-            $angle=@('-ShieldSide','-DZCastFilm')
+            $angle=@('-ShieldSide','-DZCastFilm','-DZBeastFilm')
             if($r -ne 2 -and $r -ne 3){$angle+='-ShieldFront'}
             & $editor "$env:DZ_PROJECT" "-ZenDataPath=D:\DZCache\Zen" -game /Game/Maps/SurvivalMap -DZOrcs -dx11 -Dolina1000 -DZCheck -DuelArena -DuelQA "-DuelForm=$form" "-ShieldFilm=$r" @angle -UseFixedTimeStep -FPS=60 -RenderOffscreen -ResX=1280 -ResY=720 -unattended -nop4 -nosplash -nosound -stdout -FullStdOutLogOutput "-abslog=$log"
             if($LASTEXITCODE -ne 0){throw "Duel failed $r"}
             $hit=Select-String -Path $log -SimpleMatch 'ShieldQA blocked=1' | Select-Object -First 1
             $guard=Select-String -Path $log -Pattern "ShieldFilm guarding=$r frame=(\d+)" | Where-Object {$_.LineNumber -lt $hit.LineNumber} | Select-Object -Last 1
-            if(!$hit -or !$guard){Write-Warning "Shield $r block not confirmed"; continue}
+            if(!$hit -or !$guard){throw "Missing guard $r"}
             $frame=[int]$guard.Matches[0].Groups[1].Value
-            $start=[Math]::Max(180,$frame-112)
+            $start=54
             $count=0
             for($t=$start;$t -le $frame+174;$t+=2){
               $file=Join-Path $saved ('shield-{0}-{1:D4}.png' -f $r,$t)
               if(!(Test-Path $file)){break}
               $im=[Drawing.Image]::FromFile($file)
-              try{$im.Save((Join-Path $out ('{0}-{1:D4}.jpg' -f $r,$count)),$codec,$quality)}finally{$im.Dispose()}
+              try{$im.Save((Join-Path $out ('{0}-{1}-{2:D4}.jpg' -f $r,[math]::Floor($count/95),$count)),$codec,$quality)}finally{$im.Dispose()}
               ++$count
             }
             Write-Host "Rank $r form $form block near $frame frames $count"
@@ -153,62 +143,90 @@ jobs:
             Get-ChildItem -LiteralPath $saved -Filter "shield-$r-*.png" -File | Remove-Item
           }
           if($complete -ne 3){throw "Only $complete complete duels"}
-      - name: Movement 0
+      - name: Beast 0 part 0
         if: always() && env.DZ_TMP != ''
         uses: actions/upload-artifact@v4
         with:
-          name: walk0
-          path: ${{ env.DZ_TMP }}/duels/walk0-*.jpg
-          if-no-files-found: error
-      - name: Movement 1
+          name: beast-0-0
+          path: ${{ env.DZ_TMP }}/duels/0-0-*.jpg
+          if-no-files-found: ignore
+      - name: Beast 0 part 1
         if: always() && env.DZ_TMP != ''
         uses: actions/upload-artifact@v4
         with:
-          name: walk1
-          path: ${{ env.DZ_TMP }}/duels/walk1-*.jpg
-          if-no-files-found: error
-      - name: Movement 2
+          name: beast-0-1
+          path: ${{ env.DZ_TMP }}/duels/0-1-*.jpg
+          if-no-files-found: ignore
+      - name: Beast 0 part 2
         if: always() && env.DZ_TMP != ''
         uses: actions/upload-artifact@v4
         with:
-          name: walk2
-          path: ${{ env.DZ_TMP }}/duels/walk2-*.jpg
-          if-no-files-found: error
-      - name: Movement 3
+          name: beast-0-2
+          path: ${{ env.DZ_TMP }}/duels/0-2-*.jpg
+          if-no-files-found: ignore
+      - name: Beast 0 part 3
         if: always() && env.DZ_TMP != ''
         uses: actions/upload-artifact@v4
         with:
-          name: walk3
-          path: ${{ env.DZ_TMP }}/duels/walk3-*.jpg
-          if-no-files-found: error
-      - name: Movement 4
+          name: beast-0-3
+          path: ${{ env.DZ_TMP }}/duels/0-3-*.jpg
+          if-no-files-found: ignore
+      - name: Beast 1 part 0
         if: always() && env.DZ_TMP != ''
         uses: actions/upload-artifact@v4
         with:
-          name: walk4
-          path: ${{ env.DZ_TMP }}/duels/walk4-*.jpg
-          if-no-files-found: error
-      - name: Upload shield 0
+          name: beast-1-0
+          path: ${{ env.DZ_TMP }}/duels/1-0-*.jpg
+          if-no-files-found: ignore
+      - name: Beast 1 part 1
         if: always() && env.DZ_TMP != ''
         uses: actions/upload-artifact@v4
         with:
-          name: shield-0
-          path: ${{ env.DZ_TMP }}/duels/0-*.jpg
-          if-no-files-found: warn
-      - name: Upload shield 1
+          name: beast-1-1
+          path: ${{ env.DZ_TMP }}/duels/1-1-*.jpg
+          if-no-files-found: ignore
+      - name: Beast 1 part 2
         if: always() && env.DZ_TMP != ''
         uses: actions/upload-artifact@v4
         with:
-          name: shield-1
-          path: ${{ env.DZ_TMP }}/duels/1-*.jpg
-          if-no-files-found: warn
-      - name: Upload shield 2
+          name: beast-1-2
+          path: ${{ env.DZ_TMP }}/duels/1-2-*.jpg
+          if-no-files-found: ignore
+      - name: Beast 1 part 3
         if: always() && env.DZ_TMP != ''
         uses: actions/upload-artifact@v4
         with:
-          name: shield-2
-          path: ${{ env.DZ_TMP }}/duels/2-*.jpg
-          if-no-files-found: warn
+          name: beast-1-3
+          path: ${{ env.DZ_TMP }}/duels/1-3-*.jpg
+          if-no-files-found: ignore
+      - name: Beast 2 part 0
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: beast-2-0
+          path: ${{ env.DZ_TMP }}/duels/2-0-*.jpg
+          if-no-files-found: ignore
+      - name: Beast 2 part 1
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: beast-2-1
+          path: ${{ env.DZ_TMP }}/duels/2-1-*.jpg
+          if-no-files-found: ignore
+      - name: Beast 2 part 2
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: beast-2-2
+          path: ${{ env.DZ_TMP }}/duels/2-2-*.jpg
+          if-no-files-found: ignore
+      - name: Beast 2 part 3
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: beast-2-3
+          path: ${{ env.DZ_TMP }}/duels/2-3-*.jpg
+          if-no-files-found: ignore
       - name: Upload automation report
         if: always() && env.DZ_REPORT != ''
         uses: actions/upload-artifact@v4
@@ -218,7 +236,7 @@ jobs:
           if-no-files-found: error
 
 
-      - name: Publish verified main editor and retain prior build
+      - name: Clean isolated monster preview
         if: always() && env.DZ_WORK != '' && env.DZ_TMP != ''
         shell: powershell
         env:
@@ -235,20 +253,5 @@ jobs:
           $root='D:\dz\Builds\Editor'
           $key="run-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
           if($env:DZ_WORK -ne "$root\$key" -or $env:DZ_TMP -ne "D:\DZTemp\$key"){throw 'Unexpected run paths'}
-          try {
-            Assert-ManagedTree $env:DZ_WORK
-            if($env:DZ_RESULT -ne 'success'){Remove-Item -LiteralPath $env:DZ_WORK -Recurse -Force; return}
-            $good=Join-Path $root 'LastGood'
-            $backup=Join-Path $root "Previous-$env:GITHUB_RUN_ID"
-            Assert-ManagedTree $good
-            if((Get-Content -LiteralPath "$good\.dz-managed" -First 1) -ne '9b0b8230f5d11c3505191e4c525fa5c8b69a1cab'){throw 'Previous build changed'}
-            if(!(Test-Path "$env:DZ_WORK\unreal\SurvivalStarter\Binaries\Win64\UnrealEditor-SurvivalStarter.dll")){throw 'Missing editor module'}
-            if((git -C $env:DZ_WORK rev-parse HEAD) -ne $env:REVISION){throw 'Checkout mismatch'}
-            Get-ChildItem -LiteralPath "$env:DZ_WORK\unreal\SurvivalStarter\Saved" -Filter 'Motion-????.png' -File | Remove-Item
-            [IO.Directory]::Move($good,$backup)
-            try {[IO.Directory]::Move($env:DZ_WORK,$good)}
-            catch {if(!(Test-Path $good)){[IO.Directory]::Move($backup,$good)};throw}
-            Write-Host "Published $(Get-Content -LiteralPath "$good\.dz-managed" -First 1) at $good, backup $backup"
-          }
+          try {Assert-ManagedTree $env:DZ_WORK; Remove-Item -LiteralPath $env:DZ_WORK -Recurse -Force}
           finally {Assert-ManagedTree $env:DZ_TMP; Remove-Item -LiteralPath $env:DZ_TMP -Force -Recurse}
-
