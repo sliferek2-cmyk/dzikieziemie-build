@@ -1,4 +1,4 @@
-name: Prepare local encrypted transfer
+name: Verify and save local transcript
 on:
   push:
     branches: ['codex/motion-review-cf618aa']
@@ -6,16 +6,30 @@ permissions:
   contents: read
 jobs:
   build:
-    if: github.event.before == 'a6227e4b9af554c7c7eade4c34ced2e03177f592'
+    if: github.event.before == '51b02042a8e604545c45c84296e4fda181255b7b'
     runs-on: [self-hosted, Windows, X64, ue59]
     timeout-minutes: 5
     steps:
-      - name: Prepare local encrypted transfer
+      - name: Verify and save local transcript
         shell: powershell
         run: |
           $ErrorActionPreference='Stop'
+          Add-Type -AssemblyName System.Security
           $root='D:\czaty'
-          [IO.Directory]::CreateDirectory($root) | Out-Null
           if((Get-Item -LiteralPath $root).Attributes -band 1024){throw 'Unexpected link'}
-          $cert=New-SelfSignedCertificate -Subject "CN=DZ-Local-$env:GITHUB_RUN_ID" -Type DocumentEncryptionCert -KeyLength 3072 -KeyExportPolicy NonExportable -NotAfter (Get-Date).AddDays(1) -CertStoreLocation 'Cert:\CurrentUser\My'
-          Write-Host ('PublicCert='+[Convert]::ToBase64String($cert.RawData))
+          $target=Join-Path $root 'Dzikie-Ziemie-2026-12-27.txt'
+          if(Test-Path -LiteralPath $target){throw 'File exists'}
+          $key='Cert:\CurrentUser\My\F01127B753BD79B603C9761FDACA40E3BA5902FD'
+          $envelope=Invoke-RestMethod 'https://api.github.com/repos/sliferek2-cmyk/dzikieziemie-build/git/blobs/f6f2e5298e51e384f9cdbc1757b53261487a0367'
+          $bytes=[Convert]::FromBase64String($envelope.content)
+          function Digest([byte[]]$data){[BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($data)).Replace('-','')}
+          if((Digest $bytes) -ne '26195c6797078ab064b24a21bff476c8bb1a4ca084260f9a877eabbc8110d877'){throw 'Envelope mismatch'}
+          $cms=New-Object System.Security.Cryptography.Pkcs.EnvelopedCms
+          $cms.Decode($bytes)
+          $cms.Decrypt()
+          if((Digest $cms.ContentInfo.Content) -ne '57575acde3ca0fdf77986826a80253d18bebd621cf96c7adaa725642a3749163'){throw 'File mismatch'}
+          $f=[IO.File]::Open($target,[IO.FileMode]::CreateNew)
+          try {$f.Write($cms.ContentInfo.Content,0,$cms.ContentInfo.Content.Length)} finally {$f.Dispose()}
+          if((Get-FileHash -LiteralPath $target).Hash -ne '57575acde3ca0fdf77986826a80253d18bebd621cf96c7adaa725642a3749163'){throw 'Verification failed'}
+          Write-Host "Verified file at $target"
+          Remove-Item -LiteralPath $key -DeleteKey
