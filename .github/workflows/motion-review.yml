@@ -1,4 +1,4 @@
-name: UE 5.9 wrist motion and bow release
+name: UE 5.9 main wrist motion and bow release
 on:
   push:
     branches: ['codex/motion-review-cf618aa']
@@ -6,12 +6,12 @@ permissions:
   contents: read
 jobs:
   build:
-    if: github.event.before == '4a943dfa7e3c803a328cf867fe693a7511f1b079'
+    if: github.event.before == '19bea93efc17cdb588c29d9ad10eb73633f0b2b8'
     runs-on: [self-hosted, Windows, X64, ue59]
     timeout-minutes: 60
     env:
       UE_ROOT: 'D:\EPIC\UE_5.9'
-      REVISION: 'c1501854f77d3b9824dd8d3b9df9f1f6526158c1'
+      REVISION: '2e5cbfe4cd81620954bbec4ed1841f2cd17c9bf5'
     steps:
       # Check installed engine before downloading any game code.
       - name: Preflight
@@ -58,6 +58,7 @@ jobs:
           git -C $dir fetch --depth=1 https://github.com/sliferek2-cmyk/vg2_dzikieziemie.git $env:REVISION
           if ($LASTEXITCODE -ne 0) { throw 'Fetch failed' }
           git -C $dir checkout --detach FETCH_HEAD
+          if((git -C $dir rev-parse HEAD) -ne $env:REVISION){throw 'Wrong checkout'}
           if ($LASTEXITCODE -ne 0) { throw 'Checkout failed' }
           $project = Join-Path $dir 'unreal\SurvivalStarter\SurvivalStarter.uproject'
           if (!(Test-Path $project)) { throw 'Project missing' }
@@ -117,8 +118,8 @@ jobs:
           $codec=[Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object {$_.MimeType -eq 'image/jpeg'}
           $quality=New-Object Drawing.Imaging.EncoderParameters(1)
           $quality.Param[0]=[Drawing.Imaging.EncoderParameter]::new([Drawing.Imaging.Encoder]::Quality,[long]87)
-          foreach($v in 0..8){
-            $cut=@(1,1,1,2,2,4,4,1,1)[$v]
+          foreach($v in 0..9){
+            $cut=@(1,1,1,2,2,4,4,1,1,1)[$v]
             $r=1
             $region=@(6,1,5,2,9)[$cut]
             $kit=@(1,0,1,2,2)[$cut]
@@ -126,7 +127,7 @@ jobs:
             $log=Join-Path $env:DZ_REPORT "duel-$v.log"
             $angle=@('-DZGripQA','-DZWristQA')
             if($v -in 0,3,5,7){$angle+='-DZProfileQA'}
-            if($v -lt 3){$angle+='-DZDrawQA'}
+            if($v -lt 3 -or $v -eq 9){$angle+='-DZDrawQA'}
             if($v -eq 1){$angle+='-DZDrawWide'}
             if($v -eq 2){$kit=-1}
             if($v -in 5,6){$angle+='-DZAxeQA'}
@@ -141,11 +142,11 @@ jobs:
               Remove-Item -LiteralPath $file.FullName
               ++$i
             }
-            if($v -ge 5){$weapon=if($v -le 6){25}else{23}; if(!(Select-String -Path $log -SimpleMatch "WristQA contact=$weapon " -Quiet)){Write-Warning "Missing contact $weapon";continue}}
+            if($v -ge 5 -and $v -le 8){$weapon=if($v -le 6){25}else{23}; if(!(Select-String -Path $log -SimpleMatch "WristQA contact=$weapon " -Quiet)){Write-Warning "Missing contact $weapon";continue}}
             if($i -ge 55 -and ($kit -lt 0 -or (Select-String -Path $log -SimpleMatch "ArmourFilm kit=$kit worn=6 cut=$cut region=$region guard=$guard" -Quiet)) -and (Select-String -Path $log -SimpleMatch "DuelQA result=PASS form=$r" -Quiet)){++$complete}
             Write-Host "Angle $v frames $i passed so far $complete"
           }
-          if($complete -ne 9){throw "Only $complete duels passed"}
+          if($complete -ne 10){throw "Only $complete duels passed"}
       - name: Fight 0 part 0
         if: always() && env.DZ_TMP != ''
         uses: actions/upload-artifact@v4
@@ -587,6 +588,55 @@ jobs:
           name: fight-8-6
           path: ${{ env.DZ_TMP }}/duels/fight-8-6-*.jpg
           if-no-files-found: ignore
+      - name: Fight 9 part 0
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-9-0
+          path: ${{ env.DZ_TMP }}/duels/fight-9-0-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 9 part 1
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-9-1
+          path: ${{ env.DZ_TMP }}/duels/fight-9-1-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 9 part 2
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-9-2
+          path: ${{ env.DZ_TMP }}/duels/fight-9-2-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 9 part 3
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-9-3
+          path: ${{ env.DZ_TMP }}/duels/fight-9-3-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 9 part 4
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-9-4
+          path: ${{ env.DZ_TMP }}/duels/fight-9-4-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 9 part 5
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-9-5
+          path: ${{ env.DZ_TMP }}/duels/fight-9-5-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 9 part 6
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-9-6
+          path: ${{ env.DZ_TMP }}/duels/fight-9-6-*.jpg
+          if-no-files-found: ignore
       - name: Upload automation report
         if: always() && env.DZ_REPORT != ''
         uses: actions/upload-artifact@v4
@@ -597,7 +647,8 @@ jobs:
 
 
 
-      - name: Clean isolated armour preview
+
+      - name: Retain last successful build and clean transient files
         if: always() && env.DZ_WORK != '' && env.DZ_TMP != ''
         shell: powershell
         env:
@@ -611,9 +662,33 @@ jobs:
               ((Get-Item -LiteralPath $Path).Attributes -band 1024) -or
               (Get-ChildItem -LiteralPath $Path -Recurse -Force -Attributes ReparsePoint | Select-Object -First 1)){throw "Not a managed folder: $Path"}
           }
+          # Stage the new build before retiring the previous successful run.
+          function Publish-Build([string]$Root,[string]$Work,[bool]$Passed){
+            Assert-ManagedTree $Work
+            $good=Join-Path $Root 'LastGood'
+            $old=Join-Path $Root 'Previous'
+            if((Test-Path $old) -and !(Test-Path $good)){Assert-ManagedTree $old; [IO.Directory]::Move($old,$good)}
+            if(!$Passed){Remove-Item -LiteralPath $Work -Recurse -Force; return}
+            if(!(Test-Path "$Work\unreal\SurvivalStarter\Binaries\Win64\UnrealEditor-SurvivalStarter.dll")){throw 'Missing editor module'}
+            if(Test-Path $good){
+              Assert-ManagedTree $good
+              if(Test-Path $old){Assert-ManagedTree $old; Remove-Item -LiteralPath $old -Recurse -Force}
+              [IO.Directory]::Move($good,$old)
+            }
+            try {[IO.Directory]::Move($Work,$good)}
+            catch {if((Test-Path $old) -and !(Test-Path $good)){[IO.Directory]::Move($old,$good)};throw}
+            if(Test-Path $old){Remove-Item -LiteralPath $old -Recurse -Force}
+          }
           $root='D:\dz\Builds\Editor'
           $key="run-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
           if($env:DZ_WORK -ne "$root\$key" -or $env:DZ_TMP -ne "D:\DZTemp\$key"){throw 'Unexpected run paths'}
-          try {Assert-ManagedTree $env:DZ_WORK; Remove-Item -LiteralPath $env:DZ_WORK -Recurse -Force}
+          try {Publish-Build $root $env:DZ_WORK ($env:DZ_RESULT -eq 'success')}
           finally {Assert-ManagedTree $env:DZ_TMP; Remove-Item -LiteralPath $env:DZ_TMP -Force -Recurse}
 
+
+
+          if($env:DZ_RESULT -eq 'success'){
+            $current=Get-Content -LiteralPath "$root\LastGood\.dz-managed" -First 1
+            if($current -ne $env:REVISION){throw 'Unexpected active build'}
+            Write-Host "Verified LastGood $current"
+          }
