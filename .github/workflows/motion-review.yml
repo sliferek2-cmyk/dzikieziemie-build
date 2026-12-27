@@ -6,12 +6,12 @@ permissions:
   contents: read
 jobs:
   build:
-    if: github.event.before == '1203847b68ffb29b42cfbd41ec438bd8de250df1'
+    if: github.event.before == '5170f8920171ccf28c2c5c75894b2534b439dea9'
     runs-on: [self-hosted, Windows, X64, ue59]
     timeout-minutes: 60
     env:
       UE_ROOT: 'D:\EPIC\UE_5.9'
-      REVISION: '6c027bf17851220b64467b291496286d1ee288d5'
+      REVISION: 'ba97f9ee210eb754ba1167ea5f954a594ce7137c'
     steps:
       # Check installed engine before downloading any game code.
       - name: Preflight
@@ -120,7 +120,7 @@ jobs:
           $log=Join-Path $env:DZ_REPORT 'Motion.log'
           & $editor "$env:DZ_PROJECT" "-ZenDataPath=D:\DZCache\Zen" -game /Game/Maps/SurvivalMap -DZOrcs -dx11 -Dolina1000 -DZCheck -DuelArena -DZMotionQA -UseFixedTimeStep -FPS=30 -RenderOffscreen -ResX=1280 -ResY=720 -unattended -nop4 -nosplash -nosound -stdout -FullStdOutLogOutput "-abslog=$log"
           if($LASTEXITCODE -ne 0){throw 'Motion capture failed'}
-          foreach($t in 30..314){
+          foreach($t in 30..504){
             $file=Join-Path $saved ('Motion-{0:D4}.png' -f $t)
             $im=[Drawing.Image]::FromFile($file)
             try{$im.Save((Join-Path $out ('walk{0}-{1:D4}.jpg' -f [math]::Floor(($t-30)/95),$t)),$codec,$quality)}finally{$im.Dispose()}
@@ -171,6 +171,20 @@ jobs:
         with:
           name: walk2
           path: ${{ env.DZ_TMP }}/duels/walk2-*.jpg
+          if-no-files-found: error
+      - name: Movement 3
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: walk3
+          path: ${{ env.DZ_TMP }}/duels/walk3-*.jpg
+          if-no-files-found: error
+      - name: Movement 4
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: walk4
+          path: ${{ env.DZ_TMP }}/duels/walk4-*.jpg
           if-no-files-found: error
       - name: Upload shield 0
         if: always() && env.DZ_TMP != ''
