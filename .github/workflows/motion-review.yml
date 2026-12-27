@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   build:
-    if: github.event.before == 'b04563c505de9abe676050ea500e696b2c9507e6'
+    if: github.event.before == 'f7b2084288679f9806c09e3216b86c93afa14a7b'
     runs-on: [self-hosted, Windows, X64, ue59]
     timeout-minutes: 60
     env:
@@ -81,7 +81,7 @@ jobs:
           $ErrorActionPreference='Stop'
           $source='D:\dz\Builds\Editor\LastGood'
           if((Get-Item -LiteralPath $source).Attributes -band 1024){throw 'Linked source'}
-          if((Get-Content -LiteralPath "$source\.dz-managed" -First 1) -ne '2e5cbfe4cd81620954bbec4ed1841f2cd17c9bf5'){throw 'Previous art revision mismatch'}
+          if((Get-Content -LiteralPath "$source\.dz-managed" -First 1) -ne 'bb81ad7fd9f692b237f2e74b40e7575ebf164c0b'){throw 'Previous art revision mismatch'}
           $from=Join-Path $source 'unreal\SurvivalStarter\Content\SurvivalArt'
           $dest=Join-Path (Split-Path -Parent $env:DZ_PROJECT) 'Content\SurvivalArt'
           if(((Get-Item -LiteralPath $from).Attributes -band 1024) -or (Get-ChildItem -LiteralPath $from -Recurse -Force -Attributes ReparsePoint | Select-Object -First 1)){throw 'Unexpected link in art'}
