@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   build:
-    if: github.event.before == 'f7f3ecfebf5231daa56676ddbae6a2909be13b3d'
+    if: github.event.before == 'fdd9932748f30e19026333979dbf4f22199be08d'
     runs-on: [self-hosted, Windows, X64, ue59]
     timeout-minutes: 60
     env:
@@ -85,7 +85,7 @@ jobs:
           if (!(Test-Path -LiteralPath $script)) { throw 'Art import script missing' }
           # Material compilation needs rendering enabled in the Python commandlet.
           $editor = Join-Path $env:UE_ROOT 'Engine\Binaries\Win64\UnrealEditor-Cmd.exe'
-          & $editor "$env:DZ_PROJECT" "-ZenDataPath=D:\DZCache\Zen" -run=pythonscript "-script=$script" -AllowCommandletRendering -unattended -nop4 -nosplash -stdout -FullStdOutLogOutput "-abslog=$report\ArtImport.log"
+          & $editor "$env:DZ_PROJECT" "-ZenDataPath=D:\DZCache\Zen" -DZOrcs -run=pythonscript "-script=$script" -AllowCommandletRendering -unattended -nop4 -nosplash -stdout -FullStdOutLogOutput "-abslog=$report\ArtImport.log"
           if ($LASTEXITCODE -ne 0) { throw "Art import process failed: $LASTEXITCODE" }
           if (!(Test-Path -LiteralPath $stamp)) { throw 'Art import success marker missing' }
           $art = Get-Content -LiteralPath $stamp -Raw | ConvertFrom-Json
@@ -103,7 +103,7 @@ jobs:
           $report = $env:DZ_REPORT
           if (!(Test-Path -LiteralPath $script)) { throw 'Equipment import script missing' }
           $editor = Join-Path $env:UE_ROOT 'Engine\Binaries\Win64\UnrealEditor-Cmd.exe'
-          & $editor "$env:DZ_PROJECT" "-ZenDataPath=D:\DZCache\Zen" -run=pythonscript "-script=$script" -AllowCommandletRendering -unattended -nop4 -nosplash -stdout -FullStdOutLogOutput "-abslog=$report\EquipmentImport.log"
+          & $editor "$env:DZ_PROJECT" "-ZenDataPath=D:\DZCache\Zen" -DZOrcs -run=pythonscript "-script=$script" -AllowCommandletRendering -unattended -nop4 -nosplash -stdout -FullStdOutLogOutput "-abslog=$report\EquipmentImport.log"
           if ($LASTEXITCODE -ne 0) { throw "Equipment import process failed: $LASTEXITCODE" }
           if (!(Test-Path -LiteralPath $stamp)) { throw 'Equipment import success marker missing' }
           $art = Get-Content -LiteralPath $stamp -Raw | ConvertFrom-Json
@@ -114,6 +114,19 @@ jobs:
           }
           Copy-Item -LiteralPath $stamp -Destination $report
           Write-Host "Verified $($art.meshes) static meshes, including all eight world mesh categories."
+      - name: Generate and verify bestiary materials
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $project=Split-Path -Parent $env:DZ_PROJECT
+          $editor=Join-Path $env:UE_ROOT 'Engine\Binaries\Win64\UnrealEditor-Cmd.exe'
+          $script=Join-Path $project 'Art\TreeWind.py'
+          $log=Join-Path $env:DZ_REPORT 'TreeWind.log'
+          & $editor "$env:DZ_PROJECT" "-ZenDataPath=D:\DZCache\Zen" -run=pythonscript "-script=$script" "-abslog=$log" -unattended -nop4 -nosplash -AllowCommandletRendering -RenderOffscreen
+          if($LASTEXITCODE -ne 0 -or !(Select-String -LiteralPath $log -SimpleMatch 'DZ_TREE_WIND_COMPLETE' -Quiet)){throw 'TreeWind failed'}
+          foreach($asset in 'SurvivalArt\TreeWind\M_Brood.uasset','tarantula.dzb','werewolf.dzb','horned-demon.dzb','antler-wraith.dzb'){
+            if(!(Test-Path "$project\Content\$asset")){throw "Missing $asset"}
+          }
       - name: Unreal automation tests
         id: native
         shell: powershell
@@ -146,7 +159,7 @@ jobs:
             $form=$r%4
             $angle=@()
             if($r%3 -ne 0 -or $r -eq 9){$angle=@('-ShieldSide')}
-            & $editor "$env:DZ_PROJECT" "-ZenDataPath=D:\DZCache\Zen" -game -Dolina1000 -DZCheck -DuelArena -DuelQA "-DuelForm=$form" "-ShieldFilm=$r" @angle -UseFixedTimeStep -FPS=60 -RenderOffscreen -ResX=1280 -ResY=720 -unattended -nop4 -nosplash -nosound -stdout -FullStdOutLogOutput "-abslog=$log"
+            & $editor "$env:DZ_PROJECT" "-ZenDataPath=D:\DZCache\Zen" -game /Game/Maps/SurvivalMap -DZOrcs -dx11 -Dolina1000 -DZCheck -DuelArena -DuelQA "-DuelForm=$form" "-ShieldFilm=$r" @angle -UseFixedTimeStep -FPS=60 -RenderOffscreen -ResX=1280 -ResY=720 -unattended -nop4 -nosplash -nosound -stdout -FullStdOutLogOutput "-abslog=$log"
             if($LASTEXITCODE -ne 0){throw "Duel failed $r"}
             $hit=Select-String -Path $log -SimpleMatch 'ShieldQA blocked=1' | Select-Object -First 1
             $guard=Select-String -Path $log -Pattern "ShieldFilm guarding=$r frame=(\d+)" | Where-Object {$_.LineNumber -lt $hit.LineNumber} | Select-Object -Last 1
@@ -166,13 +179,76 @@ jobs:
             Get-ChildItem -LiteralPath $saved -Filter "shield-$r-*.png" -File | Remove-Item
           }
           if($complete -ne 10){throw "Only $complete complete duels"}
-      - name: Upload duels
+      - name: Upload shield 0
         if: always() && env.DZ_TMP != ''
         uses: actions/upload-artifact@v4
         with:
-          name: shield-duels
-          path: ${{ env.DZ_TMP }}/duels/*.jpg
-          if-no-files-found: error
+          name: shield-0
+          path: ${{ env.DZ_TMP }}/duels/0-*.jpg
+          if-no-files-found: warn
+      - name: Upload shield 1
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: shield-1
+          path: ${{ env.DZ_TMP }}/duels/1-*.jpg
+          if-no-files-found: warn
+      - name: Upload shield 2
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: shield-2
+          path: ${{ env.DZ_TMP }}/duels/2-*.jpg
+          if-no-files-found: warn
+      - name: Upload shield 3
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: shield-3
+          path: ${{ env.DZ_TMP }}/duels/3-*.jpg
+          if-no-files-found: warn
+      - name: Upload shield 4
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: shield-4
+          path: ${{ env.DZ_TMP }}/duels/4-*.jpg
+          if-no-files-found: warn
+      - name: Upload shield 5
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: shield-5
+          path: ${{ env.DZ_TMP }}/duels/5-*.jpg
+          if-no-files-found: warn
+      - name: Upload shield 6
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: shield-6
+          path: ${{ env.DZ_TMP }}/duels/6-*.jpg
+          if-no-files-found: warn
+      - name: Upload shield 7
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: shield-7
+          path: ${{ env.DZ_TMP }}/duels/7-*.jpg
+          if-no-files-found: warn
+      - name: Upload shield 8
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: shield-8
+          path: ${{ env.DZ_TMP }}/duels/8-*.jpg
+          if-no-files-found: warn
+      - name: Upload shield 9
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: shield-9
+          path: ${{ env.DZ_TMP }}/duels/9-*.jpg
+          if-no-files-found: warn
       - name: Upload automation report
         if: always() && env.DZ_REPORT != ''
         uses: actions/upload-artifact@v4
