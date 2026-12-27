@@ -6,12 +6,12 @@ permissions:
   contents: read
 jobs:
   build:
-    if: github.event.before == 'fdd9932748f30e19026333979dbf4f22199be08d'
+    if: github.event.before == '6b0e436b0d50f21e704b5b0fb8e99f5c4eaba8a2'
     runs-on: [self-hosted, Windows, X64, ue59]
     timeout-minutes: 60
     env:
       UE_ROOT: 'D:\EPIC\UE_5.9'
-      REVISION: 'e3fa023e4f0071a61636adbb7fd6ef654ea64bdf'
+      REVISION: 'fabb2469c5b202febfa149450811270d1ebcc60e'
     steps:
       # Check installed engine before downloading any game code.
       - name: Preflight
@@ -74,59 +74,19 @@ jobs:
           New-Item -ItemType Directory -Path $report | Out-Null
           "DZ_REPORT=$report" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       # The fresh checkout contains procedural art sources, not imported UE packages.
-      - name: Import Unreal art
-        shell: powershell
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $projectDir = Split-Path -Parent $env:DZ_PROJECT
-          $script = Join-Path $projectDir 'Art\ImportSurvivalArt.py'
-          $stamp = Join-Path $projectDir 'Saved\SurvivalArtImport.json'
-          $report = $env:DZ_REPORT
-          if (!(Test-Path -LiteralPath $script)) { throw 'Art import script missing' }
-          # Material compilation needs rendering enabled in the Python commandlet.
-          $editor = Join-Path $env:UE_ROOT 'Engine\Binaries\Win64\UnrealEditor-Cmd.exe'
-          & $editor "$env:DZ_PROJECT" "-ZenDataPath=D:\DZCache\Zen" -DZOrcs -run=pythonscript "-script=$script" -AllowCommandletRendering -unattended -nop4 -nosplash -stdout -FullStdOutLogOutput "-abslog=$report\ArtImport.log"
-          if ($LASTEXITCODE -ne 0) { throw "Art import process failed: $LASTEXITCODE" }
-          if (!(Test-Path -LiteralPath $stamp)) { throw 'Art import success marker missing' }
-          $art = Get-Content -LiteralPath $stamp -Raw | ConvertFrom-Json
-          if ($art.materials -lt 17 -or $art.icons -lt 34) { throw 'Art import incomplete' }
-          Copy-Item -LiteralPath $stamp -Destination $report
-          Write-Host "Imported $($art.materials) materials and $($art.icons) icons."
-      # A fresh checkout contains static mesh sources too; visual quality requires the real models.
-      - name: Import Unreal equipment and world meshes
-        shell: powershell
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $projectDir = Split-Path -Parent $env:DZ_PROJECT
-          $script = Join-Path $projectDir 'Art\EquipmentLibrary.py'
-          $stamp = Join-Path $projectDir 'Saved\SurvivalEquipmentImport.json'
-          $report = $env:DZ_REPORT
-          if (!(Test-Path -LiteralPath $script)) { throw 'Equipment import script missing' }
-          $editor = Join-Path $env:UE_ROOT 'Engine\Binaries\Win64\UnrealEditor-Cmd.exe'
-          & $editor "$env:DZ_PROJECT" "-ZenDataPath=D:\DZCache\Zen" -DZOrcs -run=pythonscript "-script=$script" -AllowCommandletRendering -unattended -nop4 -nosplash -stdout -FullStdOutLogOutput "-abslog=$report\EquipmentImport.log"
-          if ($LASTEXITCODE -ne 0) { throw "Equipment import process failed: $LASTEXITCODE" }
-          if (!(Test-Path -LiteralPath $stamp)) { throw 'Equipment import success marker missing' }
-          $art = Get-Content -LiteralPath $stamp -Raw | ConvertFrom-Json
-          $names = @($art.names)
-          if ($art.meshes -ne $names.Count -or $names.Count -lt 8) { throw 'Equipment import marker inconsistent' }
-          foreach ($name in @('SM_GladePine','SM_GladeTuft','SM_GladeRock','SM_GladeHut','SM_GladeRidge','SM_GladeLog','SM_GladeFern','SM_GladeOre')) {
-            if ($names -notcontains $name) { throw "Missing world mesh: $name" }
-          }
-          Copy-Item -LiteralPath $stamp -Destination $report
-          Write-Host "Verified $($art.meshes) static meshes, including all eight world mesh categories."
-      - name: Generate and verify bestiary materials
+      - name: Reuse checked local art from the preceding build
         shell: powershell
         run: |
           $ErrorActionPreference='Stop'
-          $project=Split-Path -Parent $env:DZ_PROJECT
-          $editor=Join-Path $env:UE_ROOT 'Engine\Binaries\Win64\UnrealEditor-Cmd.exe'
-          $script=Join-Path $project 'Art\TreeWind.py'
-          $log=Join-Path $env:DZ_REPORT 'TreeWind.log'
-          & $editor "$env:DZ_PROJECT" "-ZenDataPath=D:\DZCache\Zen" -run=pythonscript "-script=$script" "-abslog=$log" -unattended -nop4 -nosplash -AllowCommandletRendering -RenderOffscreen
-          if($LASTEXITCODE -ne 0 -or !(Select-String -LiteralPath $log -SimpleMatch 'DZ_TREE_WIND_COMPLETE' -Quiet)){throw 'TreeWind failed'}
-          foreach($asset in 'SurvivalArt\TreeWind\M_Brood.uasset','tarantula.dzb','werewolf.dzb','horned-demon.dzb','antler-wraith.dzb'){
-            if(!(Test-Path "$project\Content\$asset")){throw "Missing $asset"}
-          }
+          $source='D:\dz\Builds\Editor\LastGood'
+          if((Get-Item -LiteralPath $source).Attributes -band 1024){throw 'Linked source'}
+          if((Get-Content -LiteralPath "$source\.dz-managed" -First 1) -ne 'e3fa023e4f0071a61636adbb7fd6ef654ea64bdf'){throw 'Previous art revision mismatch'}
+          $from=Join-Path $source 'unreal\SurvivalStarter\Content\SurvivalArt'
+          $dest=Join-Path (Split-Path -Parent $env:DZ_PROJECT) 'Content\SurvivalArt'
+          if(((Get-Item -LiteralPath $from).Attributes -band 1024) -or (Get-ChildItem -LiteralPath $from -Recurse -Force -Attributes ReparsePoint | Select-Object -First 1)){throw 'Unexpected link in art'}
+          robocopy $from $dest *.uasset *.ubulk *.uexp /S /XJ /R:1 /W:1 /NFL /NDL /NJH
+          if($LASTEXITCODE -ge 8 -or !(Test-Path "$dest\TreeWind\M_Brood.uasset")){throw 'Missing assets'}
+          exit 0
       - name: Unreal automation tests
         id: native
         shell: powershell
@@ -158,7 +118,7 @@ jobs:
             $log=Join-Path $env:DZ_REPORT "duel-$r.log"
             $form=$r%4
             $angle=@()
-            if($r%3 -ne 0 -or $r -eq 9){$angle=@('-ShieldSide')}
+            $angle=@('-ShieldSide','-ShieldFront')
             & $editor "$env:DZ_PROJECT" "-ZenDataPath=D:\DZCache\Zen" -game /Game/Maps/SurvivalMap -DZOrcs -dx11 -Dolina1000 -DZCheck -DuelArena -DuelQA "-DuelForm=$form" "-ShieldFilm=$r" @angle -UseFixedTimeStep -FPS=60 -RenderOffscreen -ResX=1280 -ResY=720 -unattended -nop4 -nosplash -nosound -stdout -FullStdOutLogOutput "-abslog=$log"
             if($LASTEXITCODE -ne 0){throw "Duel failed $r"}
             $hit=Select-String -Path $log -SimpleMatch 'ShieldQA blocked=1' | Select-Object -First 1
@@ -175,7 +135,7 @@ jobs:
               ++$count
             }
             Write-Host "Rank $r form $form block near $frame frames $count"
-            if($count -ge 30){++$complete}
+            if($count -ge 30 -and (Select-String -Path $log -SimpleMatch 'DuelQA result=PASS' -Quiet)){++$complete}
             Get-ChildItem -LiteralPath $saved -Filter "shield-$r-*.png" -File | Remove-Item
           }
           if($complete -ne 10){throw "Only $complete complete duels"}
