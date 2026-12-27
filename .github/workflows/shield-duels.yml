@@ -6,12 +6,12 @@ permissions:
   contents: read
 jobs:
   build:
-    if: github.event.before == 'fb90f6459e6b76724cdebca10f82ee0c25b1f8fd'
+    if: github.event.before == 'f7f3ecfebf5231daa56676ddbae6a2909be13b3d'
     runs-on: [self-hosted, Windows, X64, ue59]
     timeout-minutes: 60
     env:
       UE_ROOT: 'D:\EPIC\UE_5.9'
-      REVISION: 'bb1ae17b68cfca86d3dcb595b18566744c8c01a2'
+      REVISION: 'e3fa023e4f0071a61636adbb7fd6ef654ea64bdf'
     steps:
       # Check installed engine before downloading any game code.
       - name: Preflight
@@ -115,6 +115,7 @@ jobs:
           Copy-Item -LiteralPath $stamp -Destination $report
           Write-Host "Verified $($art.meshes) static meshes, including all eight world mesh categories."
       - name: Unreal automation tests
+        id: native
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
@@ -130,6 +131,7 @@ jobs:
           if (($results.succeeded + $results.succeededWithWarnings) -lt 1 -or $results.failed -ne 0 -or $results.notRun -ne 0 -or $results.inProcess -ne 0) { throw 'Automation suite incomplete or failed' }
       # Opt-in: use the real renderer and game viewport, not a desktop screenshot.
       - name: Record ten shield encounters
+        if: "!cancelled() && (steps.native.outcome == 'success' || steps.native.outcome == 'failure')"
         shell: powershell
         run: |
           $ErrorActionPreference='Stop'
@@ -138,6 +140,7 @@ jobs:
           $saved=Join-Path (Split-Path -Parent $env:DZ_PROJECT) 'Saved'
           $out=Join-Path $env:DZ_TMP 'duels'
           New-Item -ItemType Directory -Path $out | Out-Null
+          $complete=0
           foreach($r in 0..9){
             $log=Join-Path $env:DZ_REPORT "duel-$r.log"
             $form=$r%4
@@ -147,7 +150,7 @@ jobs:
             if($LASTEXITCODE -ne 0){throw "Duel failed $r"}
             $hit=Select-String -Path $log -SimpleMatch 'ShieldQA blocked=1' | Select-Object -First 1
             $guard=Select-String -Path $log -Pattern "ShieldFilm guarding=$r frame=(\d+)" | Where-Object {$_.LineNumber -lt $hit.LineNumber} | Select-Object -Last 1
-            if(!$hit -or !$guard){throw "Shield $r block not confirmed"}
+            if(!$hit -or !$guard){Write-Warning "Shield $r block not confirmed"; continue}
             $frame=[int]$guard.Matches[0].Groups[1].Value
             $start=[Math]::Max(180,$frame-90)
             $count=0
@@ -159,9 +162,10 @@ jobs:
               ++$count
             }
             Write-Host "Rank $r form $form block near $frame frames $count"
-            if($count -lt 30){throw 'Short capture'}
+            if($count -ge 30){++$complete}
             Get-ChildItem -LiteralPath $saved -Filter "shield-$r-*.png" -File | Remove-Item
           }
+          if($complete -ne 10){throw "Only $complete complete duels"}
       - name: Upload duels
         if: always() && env.DZ_TMP != ''
         uses: actions/upload-artifact@v4
@@ -214,3 +218,4 @@ jobs:
           if($env:DZ_WORK -ne "$root\$key" -or $env:DZ_TMP -ne "D:\DZTemp\$key"){throw 'Unexpected run paths'}
           try {Publish-Build $root $env:DZ_WORK ($env:DZ_RESULT -eq 'success')}
           finally {Assert-ManagedTree $env:DZ_TMP; Remove-Item -LiteralPath $env:DZ_TMP -Force -Recurse}
+
