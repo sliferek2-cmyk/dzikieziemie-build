@@ -1,4 +1,4 @@
-name: UE 5.9 medieval armour
+name: UE 5.9 medieval armour II
 on:
   push:
     branches: ['codex/motion-review-cf618aa']
@@ -6,12 +6,12 @@ permissions:
   contents: read
 jobs:
   build:
-    if: github.event.before == '4847c228562e56033474d7da05d3fd9c26041197'
+    if: github.event.before == 'fdfbefc579bf2d3492cf7a4e74c7192aa4a88850'
     runs-on: [self-hosted, Windows, X64, ue59]
     timeout-minutes: 60
     env:
       UE_ROOT: 'D:\EPIC\UE_5.9'
-      REVISION: 'b504be5fb66e9d5c549379e0ffa29169f3f36a3f'
+      REVISION: 'e835616c5f8647ecfee45b92ea2d400343aa8efc'
     steps:
       # Check installed engine before downloading any game code.
       - name: Preflight
@@ -118,7 +118,7 @@ jobs:
           $quality=New-Object Drawing.Imaging.EncoderParameters(1)
           $quality.Param[0]=[Drawing.Imaging.EncoderParameter]::new([Drawing.Imaging.Encoder]::Quality,[long]85)
           $log=Join-Path $env:DZ_REPORT 'Harness.log'
-          & $editor "$env:DZ_PROJECT" "-ZenDataPath=D:\DZCache\Zen" -game /Game/Maps/SurvivalMap -DZOrcs -dx11 -Dolina1000 -DZCheck -DuelArena -DZMotionQA -DZHarnessQA -DZBiomeKits -DZSmithQA -UseFixedTimeStep -FPS=30 -RenderOffscreen -ResX=1280 -ResY=720 -unattended -nop4 -nosplash -nosound -stdout -FullStdOutLogOutput "-abslog=$log"
+          & $editor "$env:DZ_PROJECT" "-ZenDataPath=D:\DZCache\Zen" -game /Game/Maps/SurvivalMap -DZOrcs -dx11 -Dolina1000 -DZCheck -DuelArena -DZMotionQA -DZHarnessQA -DZBiomeKits -DZSmithQA -DZSecondSmith -UseFixedTimeStep -FPS=30 -RenderOffscreen -ResX=1280 -ResY=720 -unattended -nop4 -nosplash -nosound -stdout -FullStdOutLogOutput "-abslog=$log"
           if($LASTEXITCODE -ne 0){throw 'Kit capture failed'}
           foreach($r in 0..5){
             foreach($t in 5..119){
