@@ -1,4 +1,4 @@
-name: UE 5.9 regional armour and dyes
+name: UE 5.9 armour styles
 on:
   push:
     branches: ['codex/motion-review-cf618aa']
@@ -6,12 +6,12 @@ permissions:
   contents: read
 jobs:
   build:
-    if: github.event.before == '3e7aa01066bf96d78756e778721ce736fc894f4e'
+    if: github.event.before == '068ba7764e77313da9ec19a0bd450d561402a2dc'
     runs-on: [self-hosted, Windows, X64, ue59]
     timeout-minutes: 60
     env:
       UE_ROOT: 'D:\EPIC\UE_5.9'
-      REVISION: '11e3248e901b84d8458d7ea4e649e0600841999b'
+      REVISION: 'cea4b0529c74aa07a5bd19b103592ca1846a4665'
     steps:
       # Check installed engine before downloading any game code.
       - name: Preflight
@@ -103,7 +103,7 @@ jobs:
           Write-Host "Succeeded: $($results.succeeded); warnings: $($results.succeededWithWarnings); failed: $($results.failed); not run: $($results.notRun)"
           if (($results.succeeded + $results.succeededWithWarnings) -lt 23 -or $results.failed -ne 0 -or $results.notRun -ne 0 -or $results.inProcess -ne 0) { throw 'Automation suite incomplete or failed' }
       # Opt-in: use the real renderer and game viewport, not a desktop screenshot.
-      - name: Film ten regional sets
+      - name: Film five armour styles
         if: "!cancelled() && (steps.native.outcome == 'success' || steps.native.outcome == 'failure')"
         shell: powershell
         run: |
@@ -118,9 +118,9 @@ jobs:
           $quality=New-Object Drawing.Imaging.EncoderParameters(1)
           $quality.Param[0]=[Drawing.Imaging.EncoderParameter]::new([Drawing.Imaging.Encoder]::Quality,[long]85)
           $log=Join-Path $env:DZ_REPORT 'Harness.log'
-          & $editor "$env:DZ_PROJECT" "-ZenDataPath=D:\DZCache\Zen" -game /Game/Maps/SurvivalMap -DZOrcs -dx11 -Dolina1000 -DZCheck -DuelArena -DZMotionQA -DZHarnessQA -DZBiomeKits -UseFixedTimeStep -FPS=30 -RenderOffscreen -ResX=1280 -ResY=720 -unattended -nop4 -nosplash -nosound -stdout -FullStdOutLogOutput "-abslog=$log"
+          & $editor "$env:DZ_PROJECT" "-ZenDataPath=D:\DZCache\Zen" -game /Game/Maps/SurvivalMap -DZOrcs -dx11 -Dolina1000 -DZCheck -DuelArena -DZMotionQA -DZHarnessQA -DZBiomeKits -DZStyleKits -UseFixedTimeStep -FPS=30 -RenderOffscreen -ResX=1280 -ResY=720 -unattended -nop4 -nosplash -nosound -stdout -FullStdOutLogOutput "-abslog=$log"
           if($LASTEXITCODE -ne 0){throw 'Kit capture failed'}
-          foreach($r in 0..9){
+          foreach($r in 0..4){
             foreach($t in 5..119){
               $file=Join-Path $saved ('Kit-{0}-{1:D3}.png' -f $r,$t)
               $im=[Drawing.Image]::FromFile($file)
@@ -128,7 +128,7 @@ jobs:
             }
             if(Select-String -Path $log -SimpleMatch "HarnessQA tier=$r equipped=6" -Quiet){++$complete}
           }
-          if($complete -ne 10){throw "Only $complete sets complete"}
+          if($complete -ne 5){throw "Only $complete sets complete"}
       - name: Kit 0
         if: always() && env.DZ_TMP != ''
         uses: actions/upload-artifact@v4
@@ -163,41 +163,6 @@ jobs:
         with:
           name: kit-4
           path: ${{ env.DZ_TMP }}/duels/kit-4-*.jpg
-          if-no-files-found: error
-      - name: Kit 5
-        if: always() && env.DZ_TMP != ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: kit-5
-          path: ${{ env.DZ_TMP }}/duels/kit-5-*.jpg
-          if-no-files-found: error
-      - name: Kit 6
-        if: always() && env.DZ_TMP != ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: kit-6
-          path: ${{ env.DZ_TMP }}/duels/kit-6-*.jpg
-          if-no-files-found: error
-      - name: Kit 7
-        if: always() && env.DZ_TMP != ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: kit-7
-          path: ${{ env.DZ_TMP }}/duels/kit-7-*.jpg
-          if-no-files-found: error
-      - name: Kit 8
-        if: always() && env.DZ_TMP != ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: kit-8
-          path: ${{ env.DZ_TMP }}/duels/kit-8-*.jpg
-          if-no-files-found: error
-      - name: Kit 9
-        if: always() && env.DZ_TMP != ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: kit-9
-          path: ${{ env.DZ_TMP }}/duels/kit-9-*.jpg
           if-no-files-found: error
       - name: Upload automation report
         if: always() && env.DZ_REPORT != ''
