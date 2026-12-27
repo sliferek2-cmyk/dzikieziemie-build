@@ -1,4 +1,4 @@
-name: UE 5.9 armour styles
+name: UE 5.9 main regional style duels
 on:
   push:
     branches: ['codex/motion-review-cf618aa']
@@ -6,12 +6,12 @@ permissions:
   contents: read
 jobs:
   build:
-    if: github.event.before == '068ba7764e77313da9ec19a0bd450d561402a2dc'
+    if: github.event.before == '77d11055e572d3c855427ed237e1893fa935e954'
     runs-on: [self-hosted, Windows, X64, ue59]
     timeout-minutes: 60
     env:
       UE_ROOT: 'D:\EPIC\UE_5.9'
-      REVISION: 'cea4b0529c74aa07a5bd19b103592ca1846a4665'
+      REVISION: '773f273f84628f9a107fb8548d1d8e0e6570011e'
     steps:
       # Check installed engine before downloading any game code.
       - name: Preflight
@@ -103,7 +103,7 @@ jobs:
           Write-Host "Succeeded: $($results.succeeded); warnings: $($results.succeededWithWarnings); failed: $($results.failed); not run: $($results.notRun)"
           if (($results.succeeded + $results.succeededWithWarnings) -lt 23 -or $results.failed -ne 0 -or $results.notRun -ne 0 -or $results.inProcess -ne 0) { throw 'Automation suite incomplete or failed' }
       # Opt-in: use the real renderer and game viewport, not a desktop screenshot.
-      - name: Film five armour styles
+      - name: Film five styles from two angles
         if: "!cancelled() && (steps.native.outcome == 'success' || steps.native.outcome == 'failure')"
         shell: powershell
         run: |
@@ -116,54 +116,519 @@ jobs:
           $complete=0
           $codec=[Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object {$_.MimeType -eq 'image/jpeg'}
           $quality=New-Object Drawing.Imaging.EncoderParameters(1)
-          $quality.Param[0]=[Drawing.Imaging.EncoderParameter]::new([Drawing.Imaging.Encoder]::Quality,[long]85)
-          $log=Join-Path $env:DZ_REPORT 'Harness.log'
-          & $editor "$env:DZ_PROJECT" "-ZenDataPath=D:\DZCache\Zen" -game /Game/Maps/SurvivalMap -DZOrcs -dx11 -Dolina1000 -DZCheck -DuelArena -DZMotionQA -DZHarnessQA -DZBiomeKits -DZStyleKits -UseFixedTimeStep -FPS=30 -RenderOffscreen -ResX=1280 -ResY=720 -unattended -nop4 -nosplash -nosound -stdout -FullStdOutLogOutput "-abslog=$log"
-          if($LASTEXITCODE -ne 0){throw 'Kit capture failed'}
-          foreach($r in 0..4){
-            foreach($t in 5..119){
-              $file=Join-Path $saved ('Kit-{0}-{1:D3}.png' -f $r,$t)
-              $im=[Drawing.Image]::FromFile($file)
-              try{$im.Save((Join-Path $out ('kit-{0}-{1:D3}.jpg' -f $r,$t)),$codec,$quality)}finally{$im.Dispose()}
+          $quality.Param[0]=[Drawing.Imaging.EncoderParameter]::new([Drawing.Imaging.Encoder]::Quality,[long]87)
+          foreach($v in 0..9){
+            $cut=$v%5
+            $r=@(1,0,1,0,2)[$cut]
+            $region=@(6,1,5,2,9)[$cut]
+            $kit=@(1,0,1,2,2)[$cut]
+            $guard=@(42,22,40,46,60)[$cut]
+            $log=Join-Path $env:DZ_REPORT "duel-$v.log"
+            $angle=if($v -lt 5){'-DZBeastFilm'}else{'-ShieldFront'}
+            & $editor "$env:DZ_PROJECT" "-ZenDataPath=D:\DZCache\Zen" -game /Game/Maps/SurvivalMap -DZOrcs -dx11 -Dolina1000 -DZCheck -DuelArena -DuelQA "-DuelForm=$r" "-ShieldFilm=$r" -ShieldSide -DZCastFilm "-DZArmourFilm=$kit" "-DZFilmCut=$cut" "-DZFilmRegion=$region" $angle -UseFixedTimeStep -FPS=60 -RenderOffscreen -ResX=1280 -ResY=720 -unattended -nop4 -nosplash -nosound -stdout -FullStdOutLogOutput "-abslog=$log"
+            if($LASTEXITCODE -ne 0){throw "Capture failed $v"}
+            $i=0
+            foreach($file in (Get-ChildItem -LiteralPath $saved -Filter "shield-$r-*.png" | Sort-Object Name)){
+              $part=[math]::Floor($i/85)
+              $im=[Drawing.Image]::FromFile($file.FullName)
+              try{$im.Save((Join-Path $out ("fight-$v-$part-"+$file.BaseName+'.jpg')),$codec,$quality)}finally{$im.Dispose()}
+              Remove-Item -LiteralPath $file.FullName
+              ++$i
             }
-            if(Select-String -Path $log -SimpleMatch "HarnessQA tier=$r equipped=6" -Quiet){++$complete}
+            if($i -ge 80 -and (Select-String -Path $log -SimpleMatch "ArmourFilm kit=$kit worn=6 cut=$cut region=$region guard=$guard" -Quiet) -and (Select-String -Path $log -SimpleMatch "DuelQA result=PASS form=$r" -Quiet)){++$complete}
+            Write-Host "Angle $v frames $i passed so far $complete"
           }
-          if($complete -ne 5){throw "Only $complete sets complete"}
-      - name: Kit 0
+          if($complete -ne 10){throw "Only $complete duels passed"}
+      - name: Fight 0 part 0
         if: always() && env.DZ_TMP != ''
         uses: actions/upload-artifact@v4
         with:
-          name: kit-0
-          path: ${{ env.DZ_TMP }}/duels/kit-0-*.jpg
-          if-no-files-found: error
-      - name: Kit 1
+          name: fight-0-0
+          path: ${{ env.DZ_TMP }}/duels/fight-0-0-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 0 part 1
         if: always() && env.DZ_TMP != ''
         uses: actions/upload-artifact@v4
         with:
-          name: kit-1
-          path: ${{ env.DZ_TMP }}/duels/kit-1-*.jpg
-          if-no-files-found: error
-      - name: Kit 2
+          name: fight-0-1
+          path: ${{ env.DZ_TMP }}/duels/fight-0-1-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 0 part 2
         if: always() && env.DZ_TMP != ''
         uses: actions/upload-artifact@v4
         with:
-          name: kit-2
-          path: ${{ env.DZ_TMP }}/duels/kit-2-*.jpg
-          if-no-files-found: error
-      - name: Kit 3
+          name: fight-0-2
+          path: ${{ env.DZ_TMP }}/duels/fight-0-2-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 0 part 3
         if: always() && env.DZ_TMP != ''
         uses: actions/upload-artifact@v4
         with:
-          name: kit-3
-          path: ${{ env.DZ_TMP }}/duels/kit-3-*.jpg
-          if-no-files-found: error
-      - name: Kit 4
+          name: fight-0-3
+          path: ${{ env.DZ_TMP }}/duels/fight-0-3-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 0 part 4
         if: always() && env.DZ_TMP != ''
         uses: actions/upload-artifact@v4
         with:
-          name: kit-4
-          path: ${{ env.DZ_TMP }}/duels/kit-4-*.jpg
-          if-no-files-found: error
+          name: fight-0-4
+          path: ${{ env.DZ_TMP }}/duels/fight-0-4-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 0 part 5
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-0-5
+          path: ${{ env.DZ_TMP }}/duels/fight-0-5-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 0 part 6
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-0-6
+          path: ${{ env.DZ_TMP }}/duels/fight-0-6-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 1 part 0
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-1-0
+          path: ${{ env.DZ_TMP }}/duels/fight-1-0-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 1 part 1
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-1-1
+          path: ${{ env.DZ_TMP }}/duels/fight-1-1-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 1 part 2
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-1-2
+          path: ${{ env.DZ_TMP }}/duels/fight-1-2-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 1 part 3
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-1-3
+          path: ${{ env.DZ_TMP }}/duels/fight-1-3-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 1 part 4
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-1-4
+          path: ${{ env.DZ_TMP }}/duels/fight-1-4-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 1 part 5
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-1-5
+          path: ${{ env.DZ_TMP }}/duels/fight-1-5-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 1 part 6
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-1-6
+          path: ${{ env.DZ_TMP }}/duels/fight-1-6-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 2 part 0
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-2-0
+          path: ${{ env.DZ_TMP }}/duels/fight-2-0-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 2 part 1
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-2-1
+          path: ${{ env.DZ_TMP }}/duels/fight-2-1-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 2 part 2
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-2-2
+          path: ${{ env.DZ_TMP }}/duels/fight-2-2-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 2 part 3
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-2-3
+          path: ${{ env.DZ_TMP }}/duels/fight-2-3-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 2 part 4
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-2-4
+          path: ${{ env.DZ_TMP }}/duels/fight-2-4-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 2 part 5
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-2-5
+          path: ${{ env.DZ_TMP }}/duels/fight-2-5-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 2 part 6
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-2-6
+          path: ${{ env.DZ_TMP }}/duels/fight-2-6-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 3 part 0
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-3-0
+          path: ${{ env.DZ_TMP }}/duels/fight-3-0-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 3 part 1
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-3-1
+          path: ${{ env.DZ_TMP }}/duels/fight-3-1-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 3 part 2
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-3-2
+          path: ${{ env.DZ_TMP }}/duels/fight-3-2-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 3 part 3
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-3-3
+          path: ${{ env.DZ_TMP }}/duels/fight-3-3-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 3 part 4
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-3-4
+          path: ${{ env.DZ_TMP }}/duels/fight-3-4-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 3 part 5
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-3-5
+          path: ${{ env.DZ_TMP }}/duels/fight-3-5-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 3 part 6
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-3-6
+          path: ${{ env.DZ_TMP }}/duels/fight-3-6-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 4 part 0
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-4-0
+          path: ${{ env.DZ_TMP }}/duels/fight-4-0-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 4 part 1
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-4-1
+          path: ${{ env.DZ_TMP }}/duels/fight-4-1-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 4 part 2
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-4-2
+          path: ${{ env.DZ_TMP }}/duels/fight-4-2-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 4 part 3
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-4-3
+          path: ${{ env.DZ_TMP }}/duels/fight-4-3-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 4 part 4
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-4-4
+          path: ${{ env.DZ_TMP }}/duels/fight-4-4-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 4 part 5
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-4-5
+          path: ${{ env.DZ_TMP }}/duels/fight-4-5-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 4 part 6
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-4-6
+          path: ${{ env.DZ_TMP }}/duels/fight-4-6-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 5 part 0
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-5-0
+          path: ${{ env.DZ_TMP }}/duels/fight-5-0-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 5 part 1
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-5-1
+          path: ${{ env.DZ_TMP }}/duels/fight-5-1-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 5 part 2
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-5-2
+          path: ${{ env.DZ_TMP }}/duels/fight-5-2-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 5 part 3
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-5-3
+          path: ${{ env.DZ_TMP }}/duels/fight-5-3-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 5 part 4
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-5-4
+          path: ${{ env.DZ_TMP }}/duels/fight-5-4-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 5 part 5
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-5-5
+          path: ${{ env.DZ_TMP }}/duels/fight-5-5-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 5 part 6
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-5-6
+          path: ${{ env.DZ_TMP }}/duels/fight-5-6-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 6 part 0
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-6-0
+          path: ${{ env.DZ_TMP }}/duels/fight-6-0-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 6 part 1
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-6-1
+          path: ${{ env.DZ_TMP }}/duels/fight-6-1-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 6 part 2
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-6-2
+          path: ${{ env.DZ_TMP }}/duels/fight-6-2-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 6 part 3
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-6-3
+          path: ${{ env.DZ_TMP }}/duels/fight-6-3-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 6 part 4
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-6-4
+          path: ${{ env.DZ_TMP }}/duels/fight-6-4-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 6 part 5
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-6-5
+          path: ${{ env.DZ_TMP }}/duels/fight-6-5-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 6 part 6
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-6-6
+          path: ${{ env.DZ_TMP }}/duels/fight-6-6-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 7 part 0
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-7-0
+          path: ${{ env.DZ_TMP }}/duels/fight-7-0-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 7 part 1
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-7-1
+          path: ${{ env.DZ_TMP }}/duels/fight-7-1-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 7 part 2
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-7-2
+          path: ${{ env.DZ_TMP }}/duels/fight-7-2-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 7 part 3
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-7-3
+          path: ${{ env.DZ_TMP }}/duels/fight-7-3-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 7 part 4
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-7-4
+          path: ${{ env.DZ_TMP }}/duels/fight-7-4-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 7 part 5
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-7-5
+          path: ${{ env.DZ_TMP }}/duels/fight-7-5-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 7 part 6
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-7-6
+          path: ${{ env.DZ_TMP }}/duels/fight-7-6-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 8 part 0
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-8-0
+          path: ${{ env.DZ_TMP }}/duels/fight-8-0-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 8 part 1
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-8-1
+          path: ${{ env.DZ_TMP }}/duels/fight-8-1-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 8 part 2
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-8-2
+          path: ${{ env.DZ_TMP }}/duels/fight-8-2-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 8 part 3
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-8-3
+          path: ${{ env.DZ_TMP }}/duels/fight-8-3-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 8 part 4
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-8-4
+          path: ${{ env.DZ_TMP }}/duels/fight-8-4-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 8 part 5
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-8-5
+          path: ${{ env.DZ_TMP }}/duels/fight-8-5-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 8 part 6
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-8-6
+          path: ${{ env.DZ_TMP }}/duels/fight-8-6-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 9 part 0
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-9-0
+          path: ${{ env.DZ_TMP }}/duels/fight-9-0-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 9 part 1
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-9-1
+          path: ${{ env.DZ_TMP }}/duels/fight-9-1-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 9 part 2
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-9-2
+          path: ${{ env.DZ_TMP }}/duels/fight-9-2-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 9 part 3
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-9-3
+          path: ${{ env.DZ_TMP }}/duels/fight-9-3-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 9 part 4
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-9-4
+          path: ${{ env.DZ_TMP }}/duels/fight-9-4-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 9 part 5
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-9-5
+          path: ${{ env.DZ_TMP }}/duels/fight-9-5-*.jpg
+          if-no-files-found: ignore
+      - name: Fight 9 part 6
+        if: always() && env.DZ_TMP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fight-9-6
+          path: ${{ env.DZ_TMP }}/duels/fight-9-6-*.jpg
+          if-no-files-found: ignore
       - name: Upload automation report
         if: always() && env.DZ_REPORT != ''
         uses: actions/upload-artifact@v4
@@ -173,7 +638,7 @@ jobs:
           if-no-files-found: error
 
 
-      - name: Clean isolated armour preview
+      - name: Retain last successful build and clean transient files
         if: always() && env.DZ_WORK != '' && env.DZ_TMP != ''
         shell: powershell
         env:
@@ -187,8 +652,27 @@ jobs:
               ((Get-Item -LiteralPath $Path).Attributes -band 1024) -or
               (Get-ChildItem -LiteralPath $Path -Recurse -Force -Attributes ReparsePoint | Select-Object -First 1)){throw "Not a managed folder: $Path"}
           }
+          # Stage the new build before retiring the previous successful run.
+          function Publish-Build([string]$Root,[string]$Work,[bool]$Passed){
+            Assert-ManagedTree $Work
+            $good=Join-Path $Root 'LastGood'
+            $old=Join-Path $Root 'Previous'
+            if((Test-Path $old) -and !(Test-Path $good)){Assert-ManagedTree $old; [IO.Directory]::Move($old,$good)}
+            if(!$Passed){Remove-Item -LiteralPath $Work -Recurse -Force; return}
+            if(!(Test-Path "$Work\unreal\SurvivalStarter\Binaries\Win64\UnrealEditor-SurvivalStarter.dll")){throw 'Missing editor module'}
+            if(Test-Path $good){
+              Assert-ManagedTree $good
+              if(Test-Path $old){Assert-ManagedTree $old; Remove-Item -LiteralPath $old -Recurse -Force}
+              [IO.Directory]::Move($good,$old)
+            }
+            try {[IO.Directory]::Move($Work,$good)}
+            catch {if((Test-Path $old) -and !(Test-Path $good)){[IO.Directory]::Move($old,$good)};throw}
+            if(Test-Path $old){Remove-Item -LiteralPath $old -Recurse -Force}
+          }
           $root='D:\dz\Builds\Editor'
           $key="run-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
           if($env:DZ_WORK -ne "$root\$key" -or $env:DZ_TMP -ne "D:\DZTemp\$key"){throw 'Unexpected run paths'}
-          try {Assert-ManagedTree $env:DZ_WORK; Remove-Item -LiteralPath $env:DZ_WORK -Recurse -Force}
+          try {Publish-Build $root $env:DZ_WORK ($env:DZ_RESULT -eq 'success')}
           finally {Assert-ManagedTree $env:DZ_TMP; Remove-Item -LiteralPath $env:DZ_TMP -Force -Recurse}
+
+
