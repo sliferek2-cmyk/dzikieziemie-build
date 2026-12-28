@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   build:
-    if: github.event.before == 'ab62922291226cd22f6bbaba2c9eba38f170a7b0'
+    if: github.event.before == 'a6403c55c993a1efdff5ad26113d36a65ae198bd'
     runs-on: [self-hosted, Windows, X64, ue59]
     timeout-minutes: 60
     env:
@@ -62,7 +62,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Checkout failed' }
           $project = Join-Path $dir 'unreal\SurvivalStarter\SurvivalStarter.uproject'
           if (!(Test-Path $project)) { throw 'Project missing' }
-          & (Join-Path $env:UE_ROOT 'Engine\Build\BatchFiles\Build.bat') SurvivalStarterEditor Win64 Development "-Project=$project" -WaitMutex -NoHotReloadFromIDE
+          & (Join-Path $env:UE_ROOT 'Engine\Build\BatchFiles\Build.bat') SurvivalStarterEditor Win64 Development "-Project=$project" -WaitMutex -NoHotReloadFromIDE -MaxParallelActions=3
           if ($LASTEXITCODE -ne 0) { throw "Build failed: $LASTEXITCODE" }
           # Share the exact compiled project with the automation step.
           "DZ_PROJECT=$project" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
