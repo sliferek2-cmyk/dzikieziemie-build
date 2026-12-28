@@ -6,12 +6,12 @@ permissions:
   contents: read
 jobs:
   build:
-    if: github.event.before == '95de5430b42edaef03bcfa254a7d4528d193dd1d'
+    if: github.event.before == '828d33b636c07d602a34d960801ce1b09dcfe5ce'
     runs-on: [self-hosted, Windows, X64, ue59]
     timeout-minutes: 60
     env:
       UE_ROOT: 'D:\EPIC\UE_5.9'
-      REVISION: 'f17f109b221ccd95f5115da96f29644b9b05a286'
+      REVISION: 'a44f57862b18f8755acaa2fc67df02ee3171a9a8'
     steps:
       # Check installed engine before downloading any game code.
       - name: Preflight
